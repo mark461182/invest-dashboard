@@ -22,6 +22,11 @@ logger = logging.getLogger(__name__)
 async def lifespan(app: FastAPI):
     init_db()
 
+    # 알림 엔진에 메인 루프 등록 (스케줄러 스레드 → async 알림 전달용)
+    from .services.alerts.engine import set_loop
+
+    set_loop(asyncio.get_running_loop())
+
     # 초기 시드는 백그라운드(부팅 블로킹 금지)
     from .services.collectors.listings import seed_if_empty
 
@@ -117,13 +122,14 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from .routers import ai, events, market, portfolio, realtime, stocks  # noqa: E402
+from .routers import ai, alerts, events, market, portfolio, realtime, stocks  # noqa: E402
 
 app.include_router(stocks.router, prefix="/api")
 app.include_router(market.router, prefix="/api")
 app.include_router(events.router, prefix="/api")
 app.include_router(portfolio.router, prefix="/api")
 app.include_router(ai.router, prefix="/api")
+app.include_router(alerts.router, prefix="/api")
 app.include_router(realtime.router)
 
 

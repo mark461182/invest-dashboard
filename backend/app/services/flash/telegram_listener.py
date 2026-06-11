@@ -88,6 +88,18 @@ class TelegramFlashListener:
     def session_exists() -> bool:
         return SESSION_PATH.with_suffix(".session").exists()
 
+    async def send_to_me(self, text: str) -> bool:
+        """텔레그램 '나에게 보내기'(Saved Messages)로 알림 전송."""
+        client = self._client
+        if client is None or not client.is_connected():
+            return False
+        try:
+            await client.send_message("me", text)
+            return True
+        except Exception:
+            logger.exception("텔레그램 알림 전송 실패")
+            return False
+
     async def start(self) -> None:
         if not settings.has_telegram:
             logger.info("텔레그램 미설정 (키/채널 없음) — 속보 리스너 비활성")

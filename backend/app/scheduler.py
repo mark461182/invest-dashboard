@@ -75,6 +75,12 @@ def start_scheduler() -> None:
         CronTrigger(hour=4, minute=30),
         id="ai_profile_synthesis",
     )
+    # 알림 주기 점검 (10분) — 실시간 키 없을 때 폴백 + drawdown/공시 룰
+    sched.add_job(
+        _safe("app.services.alerts.engine.periodic_check"),
+        CronTrigger(minute="*/10"),
+        id="alerts_periodic",
+    )
 
     sched.start()
     _scheduler = sched

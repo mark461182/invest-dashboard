@@ -233,6 +233,22 @@ export interface FlashItem {
   screened: boolean;
 }
 
+/* ---- 알림 ---- */
+
+export interface AlertItem {
+  id: number;
+  code: string | null;
+  name: string;
+  rule: string;
+  rule_text: string;
+  threshold: number | null;
+  memo: string;
+  repeating: boolean;
+  active: boolean;
+  triggered_at: string | null;
+  created_at: string;
+}
+
 /* ---- AI 멘토 ---- */
 
 export interface AiStatus {

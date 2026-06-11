@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 
 import { ChatDock } from "@/components/ai/ChatDock";
+import { Toaster } from "@/components/common/Toaster";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
 
@@ -23,6 +24,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           </div>
         </div>
         <ChatDock />
+        <Toaster />
       </body>
     </html>
   );

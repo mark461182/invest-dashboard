@@ -109,6 +109,21 @@ class RealtimeHub:
     async def broadcast_quote(self, code: str, data: dict) -> None:
         self._last_quote[code] = data
         await self._fanout(code, {"type": "quote", "data": data}, orderbook_only=False)
+        # 실시간 알림 평가 (활성 알림 없으면 사실상 no-op)
+        try:
+            from .alerts.engine import on_quote
+
+            await on_quote(code, data)
+        except Exception:
+            logger.debug("알림 틱 평가 실패", exc_info=True)
+
+    async def broadcast_alert(self, data: dict) -> None:
+        """알림 발동 → 모든 클라이언트에 토스트."""
+        for ws in list(self._clients):
+            try:
+                await self._send(ws, {"type": "alert", "data": data})
+            except Exception:
+                await self.disconnect(ws)
 
     async def broadcast_orderbook(self, code: str, data: dict) -> None:
         await self._fanout(code, {"type": "orderbook", "data": data}, orderbook_only=True)

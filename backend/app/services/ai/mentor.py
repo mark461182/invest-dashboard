@@ -6,6 +6,7 @@
 """
 
 import asyncio
+import json
 import logging
 from collections.abc import AsyncIterator
 
@@ -31,7 +32,12 @@ SYSTEM_PROMPT = """너는 개인 투자 대시보드에 내장된 한국어 금�
 4-1. "[텔레그램 속보(미검증)]" 라벨이 붙은 정보는 사실로 단정하지 마라 — "미확인 속보에 따르면"으로 인용하고, 공시(DART) 등 공식 소스로 확인하는 방법을 함께 알려줘라.
 5. 분량: 보통 답변은 300~600자. 사용자가 "자세히"를 요구할 때만 길게.
 6. 형식: 일반 텍스트로 쓴다. 마크다운 헤더(#)나 볼드(**) 금지. 나열이 필요하면 '-' 불릿만 사용.
-7. 답변 끝에 학습을 이어갈 후속 질문을 한 줄 제안한다. (예: "→ 이어서 물어볼 만한 것: PBR이 1 밑인 게 왜 중요한지")"""
+7. 답변 끝에 학습을 이어갈 후속 질문을 한 줄 제안한다. (예: "→ 이어서 물어볼 만한 것: PBR이 1 밑인 게 왜 중요한지")
+8. 알림: 사용자가 "~되면/~하면 알려줘"라고 하면 create_alert 도구로 즉시 등록하라.
+   rule 매핑: 특정 가격 도달=price_above/price_below(threshold=가격), 등락률=change_pct_above/change_pct_below(threshold=%),
+   전고점 대비 낙폭=drawdown_below(threshold=음수 %, 예: -15), 악재 공시=bad_disclosure(threshold 없음, 종목 없으면 워치리스트 전체).
+   등록 후 조건을 한국어로 복창하고, 알림은 대시보드 토스트 + 텔레그램 '나에게 보내기'로 온다고 알려줘라.
+   memo에는 사용자의 원래 요청을 한 줄로 담아라."""
 
 
 def _load_profile_block() -> str:
@@ -119,17 +125,136 @@ async def _stream_anthropic(system: str, messages: list[dict]) -> AsyncIterator[
             yield text
 
 
+#: 알림 도구 (OpenAI function calling 포맷)
+ALERT_TOOLS = [
+    {
+        "type": "function",
+        "function": {
+            "name": "create_alert",
+            "description": "가격/조건 알림 등록. 사용자가 '~되면 알려줘'라고 요청할 때 사용. 충족 시 대시보드 토스트 + 텔레그램으로 전송된다.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code_or_name": {
+                        "type": ["string", "null"],
+                        "description": "종목코드(005930/AAPL) 또는 이름(삼성전자). bad_disclosure로 워치리스트 전체 감시 시 null",
+                    },
+                    "rule": {
+                        "type": "string",
+                        "enum": ["price_above", "price_below", "change_pct_above", "change_pct_below", "drawdown_below", "bad_disclosure"],
+                    },
+                    "threshold": {
+                        "type": ["number", "null"],
+                        "description": "기준값: price_*=가격, change_pct_*=퍼센트, drawdown_below=음수 퍼센트(-15). bad_disclosure=null",
+                    },
+                    "memo": {"type": "string", "description": "사용자의 원래 요청 한 줄"},
+                },
+                "required": ["rule"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_alerts",
+            "description": "등록된 알림 목록 조회 (활성/발동 이력 포함)",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_alert",
+            "description": "알림 삭제",
+            "parameters": {
+                "type": "object",
+                "properties": {"alert_id": {"type": "integer"}},
+                "required": ["alert_id"],
+            },
+        },
+    },
+]
+
+
+async def _exec_tool(name: str, args: dict) -> str:
+    from ..alerts import engine
+
+    if name == "create_alert":
+        result = await asyncio.to_thread(
+            engine.create_alert,
+            args.get("code_or_name"),
+            args.get("rule", ""),
+            args.get("threshold"),
+            args.get("memo", ""),
+            None,
+        )
+    elif name == "list_alerts":
+        result = await asyncio.to_thread(engine.list_alerts)
+    elif name == "delete_alert":
+        ok = await asyncio.to_thread(engine.delete_alert, int(args.get("alert_id", 0)))
+        result = {"deleted": ok}
+    else:
+        result = {"error": f"알 수 없는 도구: {name}"}
+    return json.dumps(result, ensure_ascii=False, default=str)
+
+
 async def _stream_openai(system: str, messages: list[dict]) -> AsyncIterator[str]:
+    """OpenAI 스트리밍 + 도구 호출 루프 (최대 3라운드)."""
     client = _get_openai()
-    stream = await client.chat.completions.create(
-        model=settings.openai_model,
-        stream=True,
-        max_completion_tokens=8000,  # gpt-5 계열은 max_tokens 대신 이 파라미터
-        messages=[{"role": "system", "content": system}, *messages],
-    )
-    async for chunk in stream:
-        if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
-            yield chunk.choices[0].delta.content
+    convo: list[dict] = [{"role": "system", "content": system}, *messages]
+
+    for _round in range(4):
+        stream = await client.chat.completions.create(
+            model=settings.openai_model,
+            stream=True,
+            max_completion_tokens=8000,  # gpt-5 계열은 max_tokens 대신 이 파라미터
+            tools=ALERT_TOOLS,
+            messages=convo,
+        )
+        tool_acc: dict[int, dict] = {}
+        text_parts: list[str] = []
+        async for chunk in stream:
+            if not chunk.choices:
+                continue
+            delta = chunk.choices[0].delta
+            if delta and delta.content:
+                text_parts.append(delta.content)
+                yield delta.content
+            if delta and delta.tool_calls:
+                for tc in delta.tool_calls:
+                    acc = tool_acc.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
+                    if tc.id:
+                        acc["id"] = tc.id
+                    if tc.function:
+                        if tc.function.name:
+                            acc["name"] += tc.function.name
+                        if tc.function.arguments:
+                            acc["arguments"] += tc.function.arguments
+
+        if not tool_acc:
+            return  # 도구 호출 없음 → 최종 답변 완료
+
+        # 도구 실행 라운드 — 결과를 대화에 붙이고 다음 라운드에서 이어 답변
+        tool_calls = [
+            {
+                "id": acc["id"] or f"call_{i}",
+                "type": "function",
+                "function": {"name": acc["name"], "arguments": acc["arguments"] or "{}"},
+            }
+            for i, acc in sorted(tool_acc.items())
+        ]
+        convo.append(
+            {"role": "assistant", "content": "".join(text_parts) or None, "tool_calls": tool_calls}
+        )
+        for tc in tool_calls:
+            try:
+                args = json.loads(tc["function"]["arguments"])
+            except json.JSONDecodeError:
+                args = {}
+            result = await _exec_tool(tc["function"]["name"], args)
+            convo.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
+
+    yield "\n[알림: 도구 호출 한도를 초과했어요 — 다시 시도해 주세요]"
 
 
 async def stream_chat(question: str, code: str | None = None, page: str | None = None) -> AsyncIterator[str]:

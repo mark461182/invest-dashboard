@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 
+import { useAlertToasts } from "@/stores/alerts";
 import { useQuotes } from "@/stores/quotes";
 
 type Context = "detail" | "watchlist" | "portfolio";
@@ -67,6 +68,12 @@ class RealtimeClient {
             break;
           case "trade":
             store.applyTrade(msg.data);
+            break;
+          case "alert":
+            useAlertToasts.getState().push({
+              message: msg.data?.message ?? "알림",
+              code: msg.data?.code ?? null,
+            });
             break;
           default:
             break;

@@ -100,6 +100,23 @@ class WatchlistItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class Alert(Base):
+    """가격/조건 알림 — AI 멘토 도구 또는 API로 생성, 충족 시 토스트+텔레그램."""
+
+    __tablename__ = "alerts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str | None] = mapped_column(String(20), index=True, nullable=True)  # bad_disclosure는 None=워치리스트 전체
+    name: Mapped[str] = mapped_column(String(100), default="")  # 종목명 (표시용)
+    rule: Mapped[str] = mapped_column(String(30))  # price_above|price_below|change_pct_above|change_pct_below|drawdown_below|bad_disclosure
+    threshold: Mapped[float | None] = mapped_column(Float, nullable=True)
+    memo: Mapped[str] = mapped_column(Text, default="")  # 원래 자연어 요청
+    repeating: Mapped[bool] = mapped_column(Boolean, default=False)  # False=1회 발동 후 비활성
+    active: Mapped[bool] = mapped_column(Boolean, default=True, index=True)
+    triggered_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class NewsFlash(Base):
     """속보 (텔레그램 등 소스 어댑터 공통). 등급은 항상 '미검증' 취급."""
 
