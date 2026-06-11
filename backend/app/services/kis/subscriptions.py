@@ -3,6 +3,12 @@
 - plan_registrations: 순수 함수 — desired/current로 41슬롯 등록 계획 산출.
 - KISRealtime: hub의 DesiredSub 리스트를 받아 KIS 웹소켓 구독을 동기화하고,
   수신 시세를 hub.broadcast_*로 중계한다.
+
+라이프사이클 (CONTRACT §4: 장외엔 연결하지 않고 대기):
+- sync()는 계획만 갱신하고 **블로킹 없이** 반환한다. 연결이 살아 있으면 diff만
+  즉시 전송하고, 없으면 장중일 때만 백그라운드 연결 태스크를 띄운다.
+- _gate_loop(30초 주기)가 장외엔 연결을 닫고, 개장 시 계획이 남아 있으면
+  재연결+전체 재구독한다 (밤새 켜둔 대시보드가 09:00에 자동 복구).
 """
 
 import asyncio
@@ -21,7 +27,7 @@ MAX_SLOTS = 41
 
 KIND_TR_ID = {"price": "H0STCNT0", "orderbook": "H0STASP0"}
 
-_GATE_INTERVAL_SEC = 300.0
+_GATE_INTERVAL_SEC = 30.0
 
 
 @dataclass(frozen=True)
@@ -72,85 +78,105 @@ class KISRealtime:
                 on_reconnect=self._on_reconnect,
             )
         )
-        self._current: set[Registration] = set()
+        self._target: set[Registration] = set()  # 계획 (wire 상태와 무관)
+        self._current: set[Registration] = set()  # wire에 실제 등록된 것
         self._lock = asyncio.Lock()
         self._gate_task: asyncio.Task | None = None
+        self._connect_task: asyncio.Task | None = None
 
     # ---- lifecycle --------------------------------------------------
     async def start(self) -> None:
-        """게이트 태스크 시작. 연결은 lazy — 등록이 필요해지는 sync 시점에 연결."""
+        """게이트 태스크 시작. 연결은 lazy — 장중 + 계획이 생길 때만."""
         if self._gate_task is None or self._gate_task.done():
             self._gate_task = asyncio.create_task(self._gate_loop(), name="kis-realtime-gate")
 
     async def stop(self) -> None:
-        if self._gate_task is not None:
-            self._gate_task.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._gate_task
-            self._gate_task = None
+        for task_attr in ("_gate_task", "_connect_task"):
+            task = getattr(self, task_attr)
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+                setattr(self, task_attr, None)
         with contextlib.suppress(Exception):
             await self._ws.close()
 
     async def _gate_loop(self) -> None:
-        """장외(주말/15:30 이후)면 연결을 닫아둔다. 5분 간격 체크."""
+        """장외엔 연결 종료, 개장 시 계획이 있으면 재연결+재구독 (30초 주기)."""
         while True:
             try:
-                if not is_krx_open() and getattr(self._ws, "connected", False):
+                if is_krx_open():
+                    async with self._lock:
+                        need_connect = bool(self._target) and not self._connected()
+                    if need_connect:
+                        self._spawn_connect()
+                elif self._connected():
                     logger.info("KRX 장외 — KIS WS 연결 종료")
                     await self._ws.close()
+                    async with self._lock:
+                        self._current = set()
             except asyncio.CancelledError:
                 raise
             except Exception:
                 logger.exception("KIS 게이트 루프 오류")
             await asyncio.sleep(_GATE_INTERVAL_SEC)
 
+    def _connected(self) -> bool:
+        return bool(getattr(self._ws, "connected", False))
+
+    def _spawn_connect(self) -> None:
+        """백그라운드 연결+적용. hub._resync를 블로킹하지 않기 위해 태스크로 분리."""
+        if self._connect_task is None or self._connect_task.done():
+            self._connect_task = asyncio.create_task(
+                self._connect_and_apply(), name="kis-realtime-connect"
+            )
+
+    async def _connect_and_apply(self) -> None:
+        try:
+            await self._ws.ensure_connected()
+        except Exception as e:
+            logger.warning("KIS WS 연결 실패 — 게이트가 재시도: %s", e)
+            return
+        async with self._lock:
+            self._current = set()  # 새 연결엔 서버측 등록이 없다
+            await self._apply_locked()
+
     # ---- sync ----------------------------------------------------------
     async def sync(self, desired: list[DesiredSub]) -> None:
-        async with self._lock:  # 직렬화
-            kr = [d for d in desired if is_kr_code(d.code)]
-            plan = plan_registrations(kr, self._current)
+        """계획 갱신. 연결돼 있으면 diff 즉시 전송, 아니면 장중에만 백그라운드 연결.
 
-            if not plan:
-                # 전부 해지 (연결이 살아 있을 때만 해지 메시지 전송)
-                if self._current and getattr(self._ws, "connected", False):
-                    for reg in sorted(self._current, key=lambda r: (r.code, r.kind)):
-                        try:
-                            await self._ws.unsubscribe(KIND_TR_ID[reg.kind], reg.code)
-                        except Exception as e:
-                            logger.warning("KIS 해지 실패 %s/%s: %s", reg.kind, reg.code, e)
-                self._current = set()
-                return
-
-            was_connected = bool(getattr(self._ws, "connected", False))
-            try:
-                await self._ws.ensure_connected()
-            except Exception as e:
-                logger.warning("KIS WS 연결 실패 — 구독 보류: %s", e)
-                return
-
-            # 연결이 끊겼다 새로 붙은 경우 서버측 등록은 사라졌으므로 전체 재구독
-            base = self._current if was_connected else set()
-            for reg in sorted(base - plan, key=lambda r: (r.code, r.kind)):
-                try:
-                    await self._ws.unsubscribe(KIND_TR_ID[reg.kind], reg.code)
-                except Exception as e:
-                    logger.warning("KIS 해지 실패 %s/%s: %s", reg.kind, reg.code, e)
-            for reg in sorted(plan - base, key=lambda r: (r.code, r.kind)):
-                try:
-                    await self._ws.subscribe(KIND_TR_ID[reg.kind], reg.code)
-                except Exception as e:
-                    logger.warning("KIS 구독 실패 %s/%s: %s", reg.kind, reg.code, e)
-            self._current = plan
-
-    async def _on_reconnect(self) -> None:
-        """재연결 시 현재 계획 전체 재구독."""
+        장외(주말/15:30 이후)엔 연결을 만들지 않는다 — 계획만 보관했다가
+        _gate_loop가 개장 시 연결+전체 구독한다.
+        """
+        kr = [d for d in desired if is_kr_code(d.code)]
         async with self._lock:
-            regs = sorted(self._current, key=lambda r: (r.code, r.kind))
-        for reg in regs:
+            self._target = plan_registrations(kr, self._current)
+            if self._connected():
+                await self._apply_locked()
+                return
+            self._current = set()  # 미연결이면 wire 등록도 없다
+            if self._target and is_krx_open():
+                self._spawn_connect()
+
+    async def _apply_locked(self) -> None:
+        """현재 연결 위에서 _current → _target diff 적용. (lock 보유 가정)"""
+        for reg in sorted(self._current - self._target, key=lambda r: (r.code, r.kind)):
+            try:
+                await self._ws.unsubscribe(KIND_TR_ID[reg.kind], reg.code)
+            except Exception as e:
+                logger.warning("KIS 해지 실패 %s/%s: %s", reg.kind, reg.code, e)
+        for reg in sorted(self._target - self._current, key=lambda r: (r.code, r.kind)):
             try:
                 await self._ws.subscribe(KIND_TR_ID[reg.kind], reg.code)
             except Exception as e:
-                logger.warning("KIS 재구독 실패 %s/%s: %s", reg.kind, reg.code, e)
+                logger.warning("KIS 구독 실패 %s/%s: %s", reg.kind, reg.code, e)
+        self._current = set(self._target)
+
+    async def _on_reconnect(self) -> None:
+        """ws_client 내부 백오프 재연결 시 — 서버측 등록이 사라졌으므로 전체 재구독."""
+        async with self._lock:
+            self._current = set()
+            await self._apply_locked()
 
     # ---- 수신 콜백 ------------------------------------------------------
     async def _on_price(self, fields: list[str]) -> None:

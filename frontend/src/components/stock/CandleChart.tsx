@@ -40,6 +40,33 @@ function reasonLabel(reason: string | null): string {
   return "분봉 미지원";
 }
 
+// lightweight-charts v4는 숫자 time을 UTC로 표시한다. 분봉은 KIS(한국장) 전용이라
+// 표시용으로 KST(+9h, DST 없음) 만큼 시프트해서 넣는다. 데이터 자체는 표시 전용.
+const KST_OFFSET_SEC = 9 * 3600;
+
+/** 거래소 기준 오늘 날짜 (YYYY-MM-DD) — KR은 KST, US는 뉴욕 */
+function exchangeToday(code: string): string {
+  return new Date().toLocaleDateString("en-CA", {
+    timeZone: isKrCode(code) ? "Asia/Seoul" : "America/New_York",
+  });
+}
+
+function isoWeekKey(dateStr: string): string {
+  const d = new Date(`${dateStr}T00:00:00Z`);
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+  const yearStart = Date.UTC(d.getUTCFullYear(), 0, 1);
+  const week = Math.ceil(((d.getTime() - yearStart) / 86400000 + 1) / 7);
+  return `${d.getUTCFullYear()}-W${week}`;
+}
+
+/** 마지막 봉(lastTime)과 오늘이 같은 D/W/M 버킷인지 */
+function sameBucket(tf: Tf, lastTime: string, today: string): boolean {
+  if (tf === "D") return lastTime === today;
+  if (tf === "M") return lastTime.slice(0, 7) === today.slice(0, 7);
+  return isoWeekKey(lastTime) === isoWeekKey(today);
+}
+
 /** 메인 캔들차트 — lightweight-charts v4, 거래량 서브차트 + 실시간 마지막 캔들 갱신 */
 export function CandleChart({ code }: { code: string }) {
   const [tf, setTf] = useState<Tf>("D");
@@ -47,6 +74,11 @@ export function CandleChart({ code }: { code: string }) {
   const [minuteReason, setMinuteReason] = useState<string | null>(
     isKrCode(code) ? null : "KR_ONLY",
   );
+  // App Router에서 동적 param만 바뀌면 리마운트되지 않으므로 code 변경 시 재평가
+  useEffect(() => {
+    setMinuteReason(isKrCode(code) ? null : "KR_ONLY");
+    setTf("D");
+  }, [code]);
   const { data, loading } = useApi<OhlcvResponse>(
     `/api/stocks/${encodeURIComponent(code)}/ohlcv?tf=${tf}&limit=500`,
   );
@@ -136,7 +168,9 @@ export function CandleChart({ code }: { code: string }) {
     const volumes: HistogramData[] = [];
     for (const c of data.candles) {
       if (c.close == null) continue;
-      const time: Time = isMinute ? (Number(c.time) as UTCTimestamp) : String(c.time);
+      const time: Time = isMinute
+        ? ((Number(c.time) + KST_OFFSET_SEC) as UTCTimestamp) // KST 표시 시프트
+        : String(c.time);
       const open = c.open ?? c.close;
       const high = c.high ?? Math.max(open, c.close);
       const low = c.low ?? Math.min(open, c.close);
@@ -162,7 +196,8 @@ export function CandleChart({ code }: { code: string }) {
     const last = lastCandleRef.current;
 
     if (loadedTf === "m") {
-      const bucket = (Math.floor(Date.now() / 60000) * 60) as UTCTimestamp;
+      // setData와 동일한 KST 시프트 적용 (표시용)
+      const bucket = ((Math.floor(Date.now() / 60000) * 60 + KST_OFFSET_SEC)) as UTCTimestamp;
       if (last != null && typeof last.time === "number" && last.time >= bucket) {
         const next: CandlestickData = {
           ...last,
@@ -187,23 +222,40 @@ export function CandleChart({ code }: { code: string }) {
       return;
     }
 
-    if (last == null) return;
-    const next: CandlestickData = {
-      ...last,
-      close: price,
-      high: Math.max(last.high, price),
-      low: Math.min(last.low, price),
-    };
+    if (last == null || typeof last.time !== "string") return;
+
+    // 핵심: 마지막 히스토리 봉은 장중엔 '어제' 봉이다 (일봉 수집은 마감 후).
+    // 같은 버킷일 때만 제자리 갱신하고, 날짜가 넘어갔으면 오늘 봉을 새로 만든다 —
+    // 안 그러면 어제 OHLC가 실시간 가격으로 덮여 차트 히스토리가 오염된다.
+    const today = exchangeToday(code);
+    let next: CandlestickData;
+    if (sameBucket(loadedTf, last.time, today)) {
+      next = {
+        ...last,
+        close: price,
+        high: Math.max(last.high, price),
+        low: Math.min(last.low, price),
+      };
+    } else {
+      const open = last.close; // 시가는 전봉 종가로 근사 — 다음 배치 수집 시 보정됨
+      next = {
+        time: today,
+        open,
+        high: Math.max(open, price),
+        low: Math.min(open, price),
+        close: price,
+      };
+    }
     lastCandleRef.current = next;
     candleSeries.update(next);
     if (loadedTf === "D" && quote.volume != null && volumeSeries) {
       volumeSeries.update({
-        time: last.time,
+        time: next.time,
         value: quote.volume,
         color: next.close >= next.open ? UP_VOL : DOWN_VOL,
       });
     }
-  }, [quote]);
+  }, [quote, code]);
 
   const empty = !loading && data != null && data.available && data.candles.length === 0;
 

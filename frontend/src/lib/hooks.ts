@@ -18,17 +18,27 @@ export function useApi<T>(path: string | null, opts?: { refreshMs?: number }): U
   const [loading, setLoading] = useState<boolean>(path != null);
   const [tick, setTick] = useState(0);
   const aliveRef = useRef(true);
+  const prevPathRef = useRef<string | null>(path);
 
   const refetch = useCallback(() => setTick((t) => t + 1), []);
 
   useEffect(() => {
     aliveRef.current = true;
+    // path가 바뀌면 이전 path의 데이터를 즉시 비운다 — App Router는 동적
+    // param만 바뀐 내비게이션(/stock/A→/stock/B)에서 리마운트하지 않으므로,
+    // 리셋 없이는 새 fetch가 끝날 때까지 이전 종목 데이터가 그대로 보인다.
+    const pathChanged = prevPathRef.current !== path;
+    prevPathRef.current = path;
+    if (pathChanged) {
+      setData(null);
+      setError(null);
+    }
     if (path == null) {
       setLoading(false);
       return;
     }
     let cancelled = false;
-    setLoading(data == null);
+    if (pathChanged) setLoading(true);
 
     const load = async () => {
       try {

@@ -158,7 +158,14 @@ class FakeHub:
         pass
 
 
-async def test_sync_filters_out_us_codes():
+async def _drain_connect(rt: KISRealtime) -> None:
+    """sync가 띄운 백그라운드 연결 태스크 완료 대기 (새 라이프사이클)."""
+    if rt._connect_task is not None:
+        await rt._connect_task
+
+
+async def test_sync_filters_out_us_codes(monkeypatch):
+    monkeypatch.setattr("app.services.kis.subscriptions.is_krx_open", lambda: True)
     ws = FakeWS()
     rt = KISRealtime(FakeHub(), ws=ws)
     await rt.sync(
@@ -168,6 +175,7 @@ async def test_sync_filters_out_us_codes():
             DesiredSub("035420", True, 0),
         ]
     )
+    await _drain_connect(rt)
     codes = {key for _, key in ws.subscribed}
     assert "AAPL" not in codes
     assert (KIND_TR_ID["price"], "005930") in ws.subscribed
@@ -176,12 +184,26 @@ async def test_sync_filters_out_us_codes():
     assert len(ws.subscribed) == 3
 
 
-async def test_sync_empty_desired_unsubscribes_all():
+async def test_sync_empty_desired_unsubscribes_all(monkeypatch):
+    monkeypatch.setattr("app.services.kis.subscriptions.is_krx_open", lambda: True)
     ws = FakeWS()
     rt = KISRealtime(FakeHub(), ws=ws)
     await rt.sync([DesiredSub("005930", True, 0)])
+    await _drain_connect(rt)
     assert len(ws.subscribed) == 2
     await rt.sync([])
     assert (KIND_TR_ID["price"], "005930") in ws.unsubscribed
     assert (KIND_TR_ID["orderbook"], "005930") in ws.unsubscribed
+    assert rt._current == set()
+
+
+async def test_sync_off_hours_defers_connection(monkeypatch):
+    """장외엔 연결을 만들지 않고 계획만 보관 — 게이트가 개장 시 연결한다."""
+    monkeypatch.setattr("app.services.kis.subscriptions.is_krx_open", lambda: False)
+    ws = FakeWS()
+    rt = KISRealtime(FakeHub(), ws=ws)
+    await rt.sync([DesiredSub("005930", True, 0)])
+    assert ws.connected is False
+    assert ws.subscribed == []
+    assert len(rt._target) == 2  # 계획은 보관됨
     assert rt._current == set()

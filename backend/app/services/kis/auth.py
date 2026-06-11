@@ -136,12 +136,21 @@ class KISAuth:
             return str(token)
 
     # ---- approval key --------------------------------------------------
+    # KIS 웹소켓 접속키는 유효기간(~24h)이 있다. 무기한 캐시하면 만료 후
+    # 모든 구독이 조용히 거부되므로 발급 23시간 후엔 재발급한다.
+    _APPROVAL_MAX_AGE_SEC = 23 * 3600
+
     async def get_approval_key(self) -> str:
         self._require_keys()
         async with self._lock:
             cache = self._load_cache()
             key = cache.get("approval_key")
-            if key:
+            issued_at = cache.get("approval_issued_at")
+            fresh = (
+                isinstance(issued_at, (int, float))
+                and time.time() - issued_at < self._APPROVAL_MAX_AGE_SEC
+            )
+            if key and fresh:
                 return str(key)
 
             try:
@@ -165,6 +174,7 @@ class KISAuth:
                 raise KISError(f"KIS approval_key 발급 실패(HTTP {resp.status_code}): {resp.text[:200]}")
 
             cache["approval_key"] = str(key)
+            cache["approval_issued_at"] = time.time()
             self._save_cache(cache)
             logger.info("KIS approval_key 발급 완료 (env=%s)", self._env)
             return str(key)

@@ -80,19 +80,17 @@ class FinnhubRealtime:
                         await self._send_safe({"type": "unsubscribe", "symbol": sym})
                 return
 
-            was_connected = self._connected.is_set()
-            try:
-                await self._ensure_connected()
-            except Exception as e:
-                logger.warning("Finnhub WS 연결 실패 — 구독 보류: %s", e)
-                return
-
-            if was_connected:
+            # 연결 대기로 hub._resync를 블로킹하지 않는다 — 러너만 띄우고 반환.
+            # 미연결 상태면 _run()이 연결 직후 self._symbols 전체를 구독한다.
+            if self._connected.is_set():
                 for sym in sorted(remove):
                     await self._send_safe({"type": "unsubscribe", "symbol": sym})
                 for sym in sorted(add):
                     await self._send_safe({"type": "subscribe", "symbol": sym})
-            # else: _run()이 연결 직후 self._symbols 전체를 구독함
+            else:
+                self._closed = False
+                if self._runner is None or self._runner.done():
+                    self._runner = asyncio.create_task(self._run(), name="finnhub-ws-runner")
 
             for sym in sorted(add):
                 task = asyncio.create_task(self._seed_quote(sym), name=f"finnhub-seed-{sym}")

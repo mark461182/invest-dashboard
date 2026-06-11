@@ -70,7 +70,9 @@ export default function StockDetailPage({ params }: { params: { code: string } }
   }
 
   return (
-    <div className="space-y-4">
+    // key={code}: 종목 간 이동 시 전체 리마운트 — 차트 lastCandle/탭 상태/분봉
+    // 비활성 사유 등이 이전 종목 것으로 남는 교차 오염 방지
+    <div key={code} className="space-y-4">
       <StockHeader detail={detail} />
 
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1fr)_300px]">
