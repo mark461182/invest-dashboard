@@ -156,8 +156,14 @@ def _upsert_quarter(db: Session, code: str, period: str, metrics: dict) -> None:
         row.op_margin = op_margin
 
 
-def _dart_cumulative(dart, code: str, year: int, reprt_code: str) -> dict | None:
-    """DART 손익계산서에서 누적 매출/영업이익/순이익 추출. 없으면 None."""
+def _dart_metrics(dart, code: str, year: int, reprt_code: str) -> dict | None:
+    """DART 손익계산서에서 (당분기 3개월, 누적) 금액 추출.
+
+    실데이터 검증 결과(005930, 2025): 분기/반기 보고서의 IS 항목은
+    thstrm_amount = 해당 분기 3개월, thstrm_add_amount = 기초부터 누적.
+    사업보고서(11011)는 thstrm_amount = 연간 총액, add 없음.
+    반환: {"q": {metric: 3개월}, "cum": {metric: 누적}} 또는 None.
+    """
     df = None
     for fs_div in ("CFS", "OFS"):
         try:
@@ -179,34 +185,32 @@ def _dart_cumulative(dart, code: str, year: int, reprt_code: str) -> dict | None
     if income.empty:
         return None
 
-    def find(names: set[str]) -> float | None:
+    def find(names: set[str]) -> tuple[float | None, float | None]:
         for _, r in income.iterrows():
             nm = str(r.get("account_nm") or "").strip()
             if nm in names:
-                return to_float(r.get("thstrm_amount"))
+                return to_float(r.get("thstrm_amount")), to_float(r.get("thstrm_add_amount"))
+        return None, None
+
+    q: dict = {}
+    cum: dict = {}
+    for key, names in (
+        ("revenue", _REVENUE_NAMES),
+        ("operating_income", _OP_NAMES),
+        ("net_income", _NET_NAMES),
+    ):
+        q[key], cum[key] = find(names)
+    if all(q[k] is None for k in _METRIC_KEYS):
         return None
-
-    metrics = {
-        "revenue": find(_REVENUE_NAMES),
-        "operating_income": find(_OP_NAMES),
-        "net_income": find(_NET_NAMES),
-    }
-    if all(metrics[k] is None for k in _METRIC_KEYS):
-        return None
-    return metrics
-
-
-def _sub_metrics(a: dict, b: dict) -> dict:
-    """누적 차분 (둘 중 하나라도 None이면 None)."""
-    out = {}
-    for key in _METRIC_KEYS:
-        va, vb = a.get(key), b.get(key)
-        out[key] = va - vb if (va is not None and vb is not None) else None
-    return out
+    return {"q": q, "cum": cum}
 
 
 def _collect_dart_quarterly(code: str) -> int:
-    """DART 누적 재무 → 분기 변환 upsert. 반환=upsert 분기 수."""
+    """DART 보고서 → 분기 실적 upsert. 반환=upsert 분기 수.
+
+    Q1~Q3는 각 보고서의 thstrm_amount(3개월)를 그대로 쓰고,
+    Q4 = 사업보고서 연간 − 3분기보고서 누적(thstrm_add_amount).
+    """
     dart = _get_dart()
     if dart is None:
         return 0
@@ -214,25 +218,38 @@ def _collect_dart_quarterly(code: str) -> int:
     count = 0
     with SessionLocal() as db:
         for year in (this_year - 1, this_year):
-            cum: dict[str, dict | None] = {}
+            data: dict[str, dict | None] = {}
             for rc in _REPRT_CODES:
                 try:
-                    cum[rc] = _dart_cumulative(dart, code, year, rc)
+                    data[rc] = _dart_metrics(dart, code, year, rc)
                 except Exception:
                     logger.warning(
                         "DART 분기 조회 실패: %s %s %s", code, year, rc, exc_info=True
                     )
-                    cum[rc] = None
+                    data[rc] = None
 
             quarters: list[tuple[str, dict]] = []
-            if cum["11013"]:
-                quarters.append((f"{year}Q1", cum["11013"]))
-            if cum["11012"] and cum["11013"]:
-                quarters.append((f"{year}Q2", _sub_metrics(cum["11012"], cum["11013"])))
-            if cum["11014"] and cum["11012"]:
-                quarters.append((f"{year}Q3", _sub_metrics(cum["11014"], cum["11012"])))
-            if cum["11011"] and cum["11014"]:
-                quarters.append((f"{year}Q4", _sub_metrics(cum["11011"], cum["11014"])))
+            for rc, qnum in (("11013", 1), ("11012", 2), ("11014", 3)):
+                if data.get(rc):
+                    quarters.append((f"{year}Q{qnum}", data[rc]["q"]))
+
+            if data.get("11011"):
+                annual = data["11011"]["q"]  # 사업보고서 thstrm = 연간 총액
+                q4: dict = {}
+                for key in _METRIC_KEYS:
+                    total = annual.get(key)
+                    cum9 = data["11014"]["cum"].get(key) if data.get("11014") else None
+                    if cum9 is None:
+                        # 누적 컬럼이 없으면 Q1+Q2+Q3 합으로 폴백
+                        parts = [
+                            data[rc]["q"].get(key)
+                            for rc in ("11013", "11012", "11014")
+                            if data.get(rc)
+                        ]
+                        cum9 = sum(parts) if len(parts) == 3 and all(p is not None for p in parts) else None
+                    q4[key] = total - cum9 if (total is not None and cum9 is not None) else None
+                if any(q4.get(k) is not None for k in _METRIC_KEYS):
+                    quarters.append((f"{year}Q4", q4))
 
             for period, metrics in quarters:
                 if all(metrics.get(k) is None for k in _METRIC_KEYS):

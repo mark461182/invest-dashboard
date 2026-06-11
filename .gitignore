@@ -24,3 +24,4 @@ npm-debug.log*
 .DS_Store
 *.log
 .gstack/
+backend/docs_cache/
