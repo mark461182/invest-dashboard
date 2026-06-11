@@ -24,6 +24,22 @@ SESSION_PATH = DATA_DIR / "telegram"  # telethon이 .session 확장자 자동 �
 last_received: dict[str, datetime] = {}
 
 
+def _channel_label(entity) -> str:
+    """채널 표시명: @username → (콜렉터블 유저네임) → 제목 → 숫자 ID."""
+    username = getattr(entity, "username", None)
+    if not username:
+        for u in getattr(entity, "usernames", None) or []:
+            if getattr(u, "username", None):
+                username = u.username
+                break
+    if username:
+        return f"@{username}"
+    title = getattr(entity, "title", None)
+    if title:
+        return str(title)[:30]
+    return str(getattr(entity, "id", "?"))
+
+
 def _save_flash(channel: str, msg_id: str, ts: datetime, text: str) -> int | None:
     """원문 저장 (중복은 무시). 반환: row id 또는 None."""
     try:
@@ -121,8 +137,7 @@ class TelegramFlashListener:
                     if not text:
                         return  # 미디어 전용 메시지 스킵
                     chat = await event.get_chat()
-                    channel = getattr(chat, "username", None) or str(event.chat_id)
-                    channel = f"@{channel}" if not str(channel).startswith(("@", "-")) else str(channel)
+                    channel = _channel_label(chat)
                     last_received[channel] = datetime.now(timezone.utc)
                     ts = event.message.date or datetime.now(timezone.utc)
                     flash_id = await asyncio.to_thread(
@@ -135,6 +150,24 @@ class TelegramFlashListener:
 
             client.add_event_handler(on_message, events.NewMessage(chats=entities))
             logger.info("텔레그램 속보 리스너 시작: %d개 채널", len(entities))
+
+            # 콜드스타트 백필: 채널당 최근 5개 (중복은 _save_flash가 무시)
+            for entity in entities:
+                try:
+                    channel = _channel_label(entity)
+                    async for msg in client.iter_messages(entity, limit=5):
+                        text = (msg.raw_text or "").strip()
+                        if not text:
+                            continue
+                        flash_id = await asyncio.to_thread(
+                            _save_flash, channel, str(msg.id), msg.date, text
+                        )
+                        if flash_id is not None:
+                            await asyncio.to_thread(_apply_screen, flash_id, text)
+                    last_received.setdefault(channel, datetime.now(timezone.utc))
+                except Exception:
+                    logger.exception("백필 실패: %s", getattr(entity, "username", entity))
+
             await client.run_until_disconnected()
         except asyncio.CancelledError:
             raise
