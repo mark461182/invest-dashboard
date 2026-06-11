@@ -1,0 +1,67 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --bg: #0e1011;
+  --card: #17181c;
+  --card-hover: #1d1f24;
+  --border: #26282c;
+  --fg: #e4e6eb;
+  --muted: #8b8f97;
+  --up: #f04452;
+  --down: #3182f6;
+  --accent: #3182f6;
+}
+
+html {
+  color-scheme: dark;
+}
+
+body {
+  background-color: var(--bg);
+  color: var(--fg);
+  -webkit-font-smoothing: antialiased;
+}
+
+/* 숫자 정렬 — 실시간 갱신 시 레이아웃 흔들림 방지 */
+.tnum {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 가격 갱신 플래시: 상승=빨강, 하락=파랑 (fade-out ~300ms) */
+@keyframes flash-up {
+  from {
+    background-color: rgba(240, 68, 82, 0.22);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+@keyframes flash-down {
+  from {
+    background-color: rgba(49, 130, 246, 0.22);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+.flash-up {
+  animation: flash-up 0.3s ease-out;
+}
+.flash-down {
+  animation: flash-down 0.3s ease-out;
+}
+
+/* 얇은 스크롤바 */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-thumb {
+  background: #2c2e33;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}

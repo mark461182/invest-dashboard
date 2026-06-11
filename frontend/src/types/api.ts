@@ -1,0 +1,250 @@
+/** 백엔드 REST/WS 응답 타입 — docs/CONTRACT.md §1·§2와 1:1 */
+
+export interface StockSearchItem {
+  code: string;
+  name: string;
+  market: string;
+  currency: string;
+}
+
+export interface StockDetail {
+  code: string;
+  name: string;
+  market: string;
+  currency: string;
+  close: number | null;
+  prev_close: number | null;
+  change: number | null;
+  change_pct: number | null;
+  volume: number | null;
+  high_52w: number | null;
+  low_52w: number | null;
+  updated_date: string | null;
+}
+
+export interface Candle {
+  time: string | number; // D/W/M: "YYYY-MM-DD", m: epoch 초
+  open: number | null;
+  high: number | null;
+  low: number | null;
+  close: number;
+  volume: number | null;
+}
+
+export interface OhlcvResponse {
+  code: string;
+  tf: string;
+  available: boolean;
+  reason: string | null;
+  candles: Candle[];
+}
+
+export interface BandStats {
+  min: number | null;
+  p25: number | null;
+  median: number | null;
+  p75: number | null;
+  max: number | null;
+}
+
+export interface FundamentalBand {
+  dates: string[];
+  per: (number | null)[];
+  pbr: (number | null)[];
+  per_now: number | null;
+  pbr_now: number | null;
+  per_stats: BandStats | null;
+  pbr_stats: BandStats | null;
+}
+
+export interface QuarterRow {
+  period: string;
+  revenue: number | null;
+  operating_income: number | null;
+  net_income: number | null;
+  roe: number | null;
+  op_margin: number | null;
+}
+
+export interface FundamentalsResponse {
+  code: string;
+  currency: string;
+  source: string;
+  band: FundamentalBand | null;
+  quarterly: QuarterRow[];
+}
+
+export interface DrawdownPoint {
+  time: string;
+  close: number;
+  dd_pct: number;
+}
+
+export interface DrawdownEvent {
+  peak_date: string;
+  trough_date: string;
+  depth_pct: number;
+  days_to_trough: number;
+  recovery_date: string | null;
+  recovery_days: number | null;
+}
+
+export interface DrawdownResponse {
+  code: string;
+  current_dd_pct: number | null;
+  series: DrawdownPoint[];
+  events: DrawdownEvent[];
+}
+
+export interface DisclosureItem {
+  rcept_no: string;
+  code: string | null;
+  corp_name: string;
+  title: string;
+  rcept_dt: string;
+  url: string;
+  is_bad: boolean;
+  tags: string[];
+}
+
+export interface NewsItemT {
+  id: string;
+  symbol?: string | null;
+  datetime: string;
+  headline: string;
+  source: string | null;
+  summary: string | null;
+  url: string;
+}
+
+export interface IndexCardT {
+  code: string;
+  name: string;
+  price: number | null;
+  change: number | null;
+  change_pct: number | null;
+  spark: number[];
+}
+
+export interface VolPoint {
+  time: string;
+  close: number;
+}
+
+export interface VolatilityCardT {
+  code: string;
+  name: string;
+  value: number | null;
+  change_pct: number | null;
+  proxy: boolean;
+  history: VolPoint[];
+}
+
+export interface WatchlistRow {
+  code: string;
+  name: string;
+  market: string;
+  currency: string;
+  rank: number;
+  close: number | null;
+  change: number | null;
+  change_pct: number | null;
+  volume: number | null;
+}
+
+export interface EarningsEvent {
+  symbol: string;
+  date: string;
+  hour: string;
+  eps_estimate: number | null;
+  eps_actual: number | null;
+}
+
+export interface EconomicEvent {
+  event: string;
+  country: string;
+  date: string;
+  time: string;
+  impact: string;
+  actual: number | null;
+  estimate: number | null;
+  prev: number | null;
+}
+
+export interface CalendarResponse {
+  earnings: EarningsEvent[];
+  economic: EconomicEvent[];
+  available: { earnings: boolean; economic: boolean };
+}
+
+export interface Holding {
+  code: string;
+  name: string;
+  market: "KR" | "US";
+  currency: "KRW" | "USD";
+  qty: number;
+  avg_price: number;
+  current_price: number | null;
+  value: number | null;
+  pnl: number | null;
+  pnl_pct: number | null;
+  value_krw: number | null;
+  weight_pct: number | null;
+}
+
+export interface BalanceSummary {
+  total_value_krw: number | null;
+  total_pnl_krw: number | null;
+  total_pnl_pct: number | null;
+  cash_krw: number | null;
+}
+
+export interface BalanceResponse {
+  source: "toss" | "kis" | "none";
+  error: string | null;
+  fx_usdkrw: number | null;
+  summary: BalanceSummary;
+  holdings: Holding[];
+}
+
+export interface MarketStatus {
+  krx_open: boolean;
+  us_open: boolean;
+  kst: string;
+}
+
+export interface FxResponse {
+  usdkrw: number;
+  date: string;
+}
+
+/* ---- WS 메시지 ---- */
+
+export interface WsQuote {
+  code: string;
+  price: number;
+  change: number;
+  change_pct: number;
+  volume: number;
+  ts?: string;
+}
+
+export interface WsOrderBookLevel {
+  price: number;
+  qty: number;
+}
+
+export interface WsOrderBook {
+  code: string;
+  ts?: string;
+  asks: WsOrderBookLevel[];
+  bids: WsOrderBookLevel[];
+}
+
+export interface WsTrade {
+  code: string;
+  ts: string;
+  price: number;
+  qty: number;
+  side: "buy" | "sell" | null;
+}
