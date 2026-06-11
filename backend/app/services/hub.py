@@ -77,6 +77,11 @@ class RealtimeHub:
         elif mtype == "ping":
             await self._send(ws, {"type": "pong"})
 
+    # ---- 조회 (AI 멘토 컨텍스트 등에서 사용) --------------------------
+    def last_quote(self, code: str) -> dict | None:
+        """업스트림에서 마지막으로 수신한 실시간 시세. 없으면 None."""
+        return self._last_quote.get(code)
+
     # ---- desired aggregation ----------------------------------------
     def desired(self) -> list[DesiredSub]:
         agg: dict[str, tuple[int, bool]] = {}

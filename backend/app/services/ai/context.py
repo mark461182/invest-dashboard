@@ -7,8 +7,9 @@ from sqlalchemy import select
 
 from ...database import SessionLocal
 from ...market_hours import market_status
-from ...models import DailyPrice, FundamentalDaily, QuarterlyFinancial, Stock
+from ...models import DailyPrice, Disclosure, FundamentalDaily, QuarterlyFinancial, Stock
 from ...utils import is_kr_code
+from ..hub import hub
 
 logger = logging.getLogger(__name__)
 
@@ -58,12 +59,21 @@ def _stock_block(db, code: str) -> list[str]:
     if stock is None:
         return []
     lines = [f"사용자가 보고 있는 종목: {stock.name} ({code}, {stock.market})"]
+    unit = "원" if stock.currency == "KRW" else "달러"
+
+    # 실시간 현재가 — KIS/Finnhub 웹소켓이 살아 있으면 DB 종가보다 우선
+    quote = hub.last_quote(code)
+    if quote and quote.get("price") is not None:
+        ts = str(quote.get("ts") or "")
+        ts_str = f"{ts[:2]}:{ts[2:4]}:{ts[4:6]} 체결" if len(ts) == 6 and ts.isdigit() else "방금 수신"
+        chg = f" ({quote['change_pct']:+.2f}%)" if quote.get("change_pct") is not None else ""
+        lines.append(f"실시간 현재가: {_fmt(quote['price'])}{unit}{chg} — {ts_str} (실시간)")
 
     last, prev = _latest_two(db, code)
     if last is not None:
         chg = f" ({(last.close / prev.close - 1) * 100:+.2f}%)" if prev and prev.close else ""
-        unit = "원" if stock.currency == "KRW" else "달러"
-        lines.append(f"종가: {_fmt(last.close)}{unit}{chg} (기준일 {last.date.isoformat()})")
+        label = "전일/최근 종가" if quote else "종가"
+        lines.append(f"{label}: {_fmt(last.close)}{unit}{chg} (기준일 {last.date.isoformat()})")
 
     # 52주 고저
     cutoff = date.today() - timedelta(days=370)
@@ -118,9 +128,25 @@ def _stock_block(db, code: str) -> list[str]:
     ).all()
     if closes_5y:
         peak = max(c for _, c in closes_5y)
-        cur = closes_5y[-1][1]
+        # 실시간가가 있으면 낙폭도 실시간 기준으로
+        cur = quote["price"] if quote and quote.get("price") else closes_5y[-1][1]
         if peak > 0:
             lines.append(f"5년 전고점 대비 현재 낙폭: {(cur / peak - 1) * 100:.1f}%")
+
+    # 최근 공시 3건 (10분 폴링이라 충분히 신선 — 이벤트 드리븐 질문 대응)
+    recent = (
+        db.execute(
+            select(Disclosure)
+            .where(Disclosure.code == code)
+            .order_by(Disclosure.rcept_dt.desc(), Disclosure.rcept_no.desc())
+            .limit(3)
+        )
+        .scalars()
+        .all()
+    )
+    for d in recent:
+        bad = " [악재성]" if d.is_bad else ""
+        lines.append(f"공시 {d.rcept_dt}: {d.title}{bad}")
     return lines
 
 
