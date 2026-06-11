@@ -100,6 +100,27 @@ class WatchlistItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class NewsFlash(Base):
+    """속보 (텔레그램 등 소스 어댑터 공통). 등급은 항상 '미검증' 취급."""
+
+    __tablename__ = "news_flashes"
+    __table_args__ = (UniqueConstraint("source", "channel", "msg_id", name="uq_flash_src_ch_msg"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    source: Mapped[str] = mapped_column(String(20), default="telegram")  # telegram | rss | ...
+    channel: Mapped[str] = mapped_column(String(100), index=True)
+    msg_id: Mapped[str] = mapped_column(String(50))
+    ts: Mapped[datetime] = mapped_column(DateTime, index=True)  # 메시지 발생 시각(UTC)
+    text: Mapped[str] = mapped_column(Text)
+    # 스크리닝 결과 (LLM)
+    screened: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    codes: Mapped[str] = mapped_column(Text, default="[]")  # 관련 종목코드 JSON 배열
+    sentiment: Mapped[str | None] = mapped_column(String(10), nullable=True)  # 악재|호재|중립
+    importance: Mapped[float | None] = mapped_column(Float, nullable=True)  # 0~1
+    summary: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class AiMessage(Base):
     """AI 멘토와의 Q&A 로그 — 야간 프로필 합성의 원천 데이터."""
 

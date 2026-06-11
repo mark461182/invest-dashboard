@@ -1,13 +1,14 @@
 """AI 멘토에게 주입할 대시보드 컨텍스트 (전부 DB만 조회 — 외부 API 호출 없음, 빠름)."""
 
+import json
 import logging
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 from sqlalchemy import select
 
 from ...database import SessionLocal
 from ...market_hours import market_status
-from ...models import DailyPrice, Disclosure, FundamentalDaily, QuarterlyFinancial, Stock
+from ...models import DailyPrice, Disclosure, FundamentalDaily, NewsFlash, QuarterlyFinancial, Stock
 from ...utils import is_kr_code
 from ..hub import hub
 
@@ -150,6 +151,39 @@ def _stock_block(db, code: str) -> list[str]:
     return lines
 
 
+def _flash_lines(db, code: str | None) -> list[str]:
+    """텔레그램 속보 — 종목 페이지면 해당 종목 관련(72h), 아니면 중요 속보(24h). 항상 미검증 라벨."""
+    hours = 72 if code else 24
+    cutoff = datetime.utcnow() - timedelta(hours=hours)
+    rows = (
+        db.execute(
+            select(NewsFlash)
+            .where(NewsFlash.ts >= cutoff, NewsFlash.screened.is_(True))
+            .order_by(NewsFlash.ts.desc())
+            .limit(60)
+        )
+        .scalars()
+        .all()
+    )
+    lines: list[str] = []
+    for r in rows:
+        try:
+            codes = json.loads(r.codes) if r.codes else []
+        except ValueError:
+            codes = []
+        if code:
+            if code not in codes:
+                continue
+        elif (r.importance or 0) < 0.5:
+            continue
+        body = r.summary or r.text[:60]
+        tag = f"/{r.sentiment}" if r.sentiment and r.sentiment != "중립" else ""
+        lines.append(f"[텔레그램 속보(미검증){tag}] {r.ts.strftime('%m-%d %H:%M')} {body} ({r.channel})")
+        if len(lines) >= 3:
+            break
+    return lines
+
+
 def build_context(code: str | None = None) -> str:
     """멘토 프롬프트에 넣을 [대시보드 데이터] 블록. 실패해도 빈 문자열로 degrade."""
     try:
@@ -160,6 +194,10 @@ def build_context(code: str | None = None) -> str:
                 if stock_lines:
                     lines.append("")
                     lines.extend(stock_lines)
+            flashes = _flash_lines(db, code)
+            if flashes:
+                lines.append("")
+                lines.extend(flashes)
         return "\n".join(lines)
     except Exception:
         logger.exception("AI 컨텍스트 빌드 실패")

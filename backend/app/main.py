@@ -53,7 +53,20 @@ async def lifespan(app: FastAPI):
         except Exception:
             logger.exception("Finnhub realtime start failed — 계속")
 
+    # 텔레그램 속보 리스너 (키/채널/세션 없으면 내부에서 스킵)
+    from .services.flash.telegram_listener import listener as flash_listener
+
+    try:
+        await flash_listener.start()
+    except Exception:
+        logger.exception("텔레그램 리스너 시작 실패 — 계속")
+
     yield
+
+    try:
+        await flash_listener.stop()
+    except Exception:
+        pass
 
     for upstream in upstreams:
         try:

@@ -41,6 +41,14 @@ class Settings(BaseSettings):
     openai_api_key: str = ""
     openai_model: str = "gpt-5.5"
     ai_provider: str = "auto"  # auto | anthropic | openai
+    # 속보 스크리닝용 저가 모델 (메시지당 수원 수준)
+    anthropic_screening_model: str = "claude-haiku-4-5"
+    openai_screening_model: str = "gpt-5-mini"
+
+    # 텔레그램 속보 파이프 (Telethon — 사용자 계정 API)
+    telegram_api_id: str = ""
+    telegram_api_hash: str = ""
+    telegram_channels: str = ""  # @핸들 쉼표구분
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
@@ -79,6 +87,23 @@ class Settings(BaseSettings):
     @property
     def has_anthropic(self) -> bool:
         return bool(self.anthropic_api_key)
+
+    @property
+    def telegram_channel_list(self) -> list[str]:
+        return [c.strip() for c in self.telegram_channels.split(",") if c.strip()]
+
+    @property
+    def has_telegram(self) -> bool:
+        return bool(self.telegram_api_id and self.telegram_api_hash and self.telegram_channel_list)
+
+    @property
+    def ai_screening_model(self) -> str | None:
+        backend = self.ai_backend
+        if backend == "anthropic":
+            return self.anthropic_screening_model
+        if backend == "openai":
+            return self.openai_screening_model
+        return None
 
     @property
     def has_openai(self) -> bool:

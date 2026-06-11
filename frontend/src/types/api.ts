@@ -218,6 +218,21 @@ export interface FxResponse {
   date: string;
 }
 
+/* ---- 속보 (텔레그램 등 — 항상 미검증 등급) ---- */
+
+export interface FlashItem {
+  id: number;
+  source: string;
+  channel: string;
+  ts: string;
+  text: string;
+  summary: string | null;
+  codes: string[];
+  sentiment: "악재" | "호재" | "중립" | null;
+  importance: number | null;
+  screened: boolean;
+}
+
 /* ---- AI 멘토 ---- */
 
 export interface AiStatus {
