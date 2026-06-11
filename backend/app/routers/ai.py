@@ -20,7 +20,11 @@ router = APIRouter(prefix="/ai", tags=["ai"])
 
 @router.get("/status")
 def ai_status():
-    return {"available": settings.has_anthropic, "model": settings.anthropic_model}
+    return {
+        "available": settings.has_ai,
+        "provider": settings.ai_backend,
+        "model": settings.ai_model_name,
+    }
 
 
 class ChatRequest(BaseModel):
@@ -31,8 +35,8 @@ class ChatRequest(BaseModel):
 
 @router.post("/chat")
 async def ai_chat(body: ChatRequest):
-    if not settings.has_anthropic:
-        raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY가 설정되지 않았습니다")
+    if not settings.has_ai:
+        raise HTTPException(status_code=503, detail="AI 키가 없습니다 (ANTHROPIC_API_KEY 또는 OPENAI_API_KEY)")
     question = body.question.strip()
     if not question:
         raise HTTPException(status_code=422, detail="질문이 비어 있습니다")
@@ -84,7 +88,7 @@ def ai_profile(db: Session = Depends(get_db)):
         select(func.count(AiMessage.id)).where(AiMessage.profiled.is_(False))
     ).scalar_one()
     return {
-        "available": settings.has_anthropic,
+        "available": settings.has_ai,
         "stats": {"total_messages": total, "unprofiled_messages": unprofiled},
         "notes": [
             {
@@ -110,8 +114,8 @@ def ai_profile(db: Session = Depends(get_db)):
 
 @router.post("/profile/refresh")
 async def ai_profile_refresh():
-    if not settings.has_anthropic:
-        raise HTTPException(status_code=503, detail="ANTHROPIC_API_KEY가 설정되지 않았습니다")
+    if not settings.has_ai:
+        raise HTTPException(status_code=503, detail="AI 키가 없습니다 (ANTHROPIC_API_KEY 또는 OPENAI_API_KEY)")
     from ..services.ai.profile import synthesize_profile
 
     try:

@@ -83,17 +83,52 @@ def _save_message(role: str, content: str, code: str | None, page: str | None) -
         logger.exception("AI 메시지 저장 실패")
 
 
-_client = None
+_anthropic_client = None
+_openai_client = None
 
 
-def get_client():
-    """AsyncAnthropic lazy 싱글톤."""
-    global _client
-    if _client is None:
+def _get_anthropic():
+    global _anthropic_client
+    if _anthropic_client is None:
         from anthropic import AsyncAnthropic
 
-        _client = AsyncAnthropic(api_key=settings.anthropic_api_key)
-    return _client
+        _anthropic_client = AsyncAnthropic(api_key=settings.anthropic_api_key)
+    return _anthropic_client
+
+
+def _get_openai():
+    global _openai_client
+    if _openai_client is None:
+        from openai import AsyncOpenAI
+
+        _openai_client = AsyncOpenAI(api_key=settings.openai_api_key)
+    return _openai_client
+
+
+async def _stream_anthropic(system: str, messages: list[dict]) -> AsyncIterator[str]:
+    client = _get_anthropic()
+    async with client.messages.stream(
+        model=settings.anthropic_model,
+        max_tokens=_MAX_TOKENS,
+        thinking={"type": "adaptive"},
+        system=system,
+        messages=messages,
+    ) as stream:
+        async for text in stream.text_stream:
+            yield text
+
+
+async def _stream_openai(system: str, messages: list[dict]) -> AsyncIterator[str]:
+    client = _get_openai()
+    stream = await client.chat.completions.create(
+        model=settings.openai_model,
+        stream=True,
+        max_completion_tokens=8000,  # gpt-5 계열은 max_tokens 대신 이 파라미터
+        messages=[{"role": "system", "content": system}, *messages],
+    )
+    async for chunk in stream:
+        if chunk.choices and chunk.choices[0].delta and chunk.choices[0].delta.content:
+            yield chunk.choices[0].delta.content
 
 
 async def stream_chat(question: str, code: str | None = None, page: str | None = None) -> AsyncIterator[str]:
@@ -109,22 +144,19 @@ async def stream_chat(question: str, code: str | None = None, page: str | None =
 
     messages = history + [{"role": "user", "content": user_content}]
 
-    client = get_client()
+    backend = settings.ai_backend
+    upstream = _stream_anthropic(system, messages) if backend == "anthropic" else _stream_openai(system, messages)
+
     answer_parts: list[str] = []
     try:
-        async with client.messages.stream(
-            model=settings.anthropic_model,
-            max_tokens=_MAX_TOKENS,
-            thinking={"type": "adaptive"},
-            system=system,
-            messages=messages,
-        ) as stream:
-            async for text in stream.text_stream:
-                answer_parts.append(text)
-                yield text
+        async for text in upstream:
+            answer_parts.append(text)
+            yield text
     finally:
-        # 클라이언트가 중간에 끊어도 학습 기록은 남긴다 (부분 답변 포함)
+        # 클라이언트가 중간에 끊어도 학습 기록은 남긴다 (부분 답변 포함).
+        # 주의: 취소된 async generator의 finally에서 await하면 CancelledError로
+        # 저장이 유실된다 — 동기 저장(SQLite ~ms)으로 확정 기록한다.
         answer = "".join(answer_parts)
         if answer.strip():
-            await asyncio.to_thread(_save_message, "user", question, code, page)
-            await asyncio.to_thread(_save_message, "assistant", answer, code, page)
+            _save_message("user", question, code, page)
+            _save_message("assistant", answer, code, page)

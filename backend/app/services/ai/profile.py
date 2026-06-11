@@ -72,10 +72,33 @@ def _existing_block(db) -> str:
     return "\n".join(lines)
 
 
+def _parse_profile(prompt: str) -> ProfileOut | None:
+    """프로바이더별 structured output 호출."""
+    if settings.ai_backend == "openai":
+        from openai import OpenAI
+
+        completion = OpenAI(api_key=settings.openai_api_key).beta.chat.completions.parse(
+            model=settings.openai_model,
+            messages=[{"role": "user", "content": prompt}],
+            response_format=ProfileOut,
+        )
+        return completion.choices[0].message.parsed
+
+    from anthropic import Anthropic
+
+    response = Anthropic(api_key=settings.anthropic_api_key).messages.parse(
+        model=settings.anthropic_model,
+        max_tokens=16000,
+        messages=[{"role": "user", "content": prompt}],
+        output_format=ProfileOut,
+    )
+    return response.parsed_output
+
+
 def synthesize_profile() -> dict:
     """미반영 Q&A를 모아 프로필 합성. 반환: {"notes": n, "traits": n, "messages": n}."""
-    if not settings.has_anthropic:
-        return {"notes": 0, "traits": 0, "messages": 0, "skipped": "ANTHROPIC_API_KEY 없음"}
+    if not settings.has_ai:
+        return {"notes": 0, "traits": 0, "messages": 0, "skipped": "AI 키 없음 (ANTHROPIC 또는 OPENAI)"}
 
     with SessionLocal() as db:
         rows = (
@@ -96,16 +119,7 @@ def synthesize_profile() -> dict:
         )
         existing = _existing_block(db)
 
-    from anthropic import Anthropic
-
-    client = Anthropic(api_key=settings.anthropic_api_key)
-    response = client.messages.parse(
-        model=settings.anthropic_model,
-        max_tokens=16000,
-        messages=[{"role": "user", "content": _SYNTH_PROMPT.format(existing=existing, transcript=transcript)}],
-        output_format=ProfileOut,
-    )
-    result = response.parsed_output
+    result = _parse_profile(_SYNTH_PROMPT.format(existing=existing, transcript=transcript))
     if result is None:
         raise RuntimeError("프로필 합성 응답 파싱 실패")
 

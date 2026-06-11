@@ -21,3 +21,4 @@ python-dateutil
 pytest>=8
 pytest-asyncio>=0.23
 anthropic>=0.92
+openai>=1.50

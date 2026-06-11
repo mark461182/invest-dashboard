@@ -222,7 +222,8 @@ export interface FxResponse {
 
 export interface AiStatus {
   available: boolean;
-  model: string;
+  provider: string | null;
+  model: string | null;
 }
 
 export interface AiHistoryItem {

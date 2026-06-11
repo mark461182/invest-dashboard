@@ -35,9 +35,12 @@ class Settings(BaseSettings):
     krx_id: str = ""
     krx_pw: str = ""
 
-    # AI 금융 멘토 (Claude API)
+    # AI 금융 멘토 — Anthropic/OpenAI 중 키 있는 쪽 사용 (ai_provider로 강제 가능)
     anthropic_api_key: str = ""
     anthropic_model: str = "claude-opus-4-8"
+    openai_api_key: str = ""
+    openai_model: str = "gpt-5.5"
+    ai_provider: str = "auto"  # auto | anthropic | openai
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
@@ -76,6 +79,36 @@ class Settings(BaseSettings):
     @property
     def has_anthropic(self) -> bool:
         return bool(self.anthropic_api_key)
+
+    @property
+    def has_openai(self) -> bool:
+        return bool(self.openai_api_key)
+
+    @property
+    def ai_backend(self) -> str | None:
+        """실제 사용할 AI 프로바이더. auto면 anthropic 우선."""
+        if self.ai_provider == "anthropic":
+            return "anthropic" if self.has_anthropic else None
+        if self.ai_provider == "openai":
+            return "openai" if self.has_openai else None
+        if self.has_anthropic:
+            return "anthropic"
+        if self.has_openai:
+            return "openai"
+        return None
+
+    @property
+    def has_ai(self) -> bool:
+        return self.ai_backend is not None
+
+    @property
+    def ai_model_name(self) -> str | None:
+        backend = self.ai_backend
+        if backend == "anthropic":
+            return self.anthropic_model
+        if backend == "openai":
+            return self.openai_model
+        return None
 
 
 @lru_cache
