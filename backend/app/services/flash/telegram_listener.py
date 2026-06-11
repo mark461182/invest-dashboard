@@ -151,11 +151,12 @@ class TelegramFlashListener:
             client.add_event_handler(on_message, events.NewMessage(chats=entities))
             logger.info("텔레그램 속보 리스너 시작: %d개 채널", len(entities))
 
-            # 콜드스타트 백필: 채널당 최근 5개 (중복은 _save_flash가 무시)
+            # 콜드스타트 백필: 채널당 최근 30개 — 컴퓨터 꺼져 있던 동안 놓친 속보를
+            # 재부팅 시 메운다 (중복은 _save_flash가 무시, 이미 스크리닝된 건 재호출 없음)
             for entity in entities:
                 try:
                     channel = _channel_label(entity)
-                    async for msg in client.iter_messages(entity, limit=5):
+                    async for msg in client.iter_messages(entity, limit=30):
                         text = (msg.raw_text or "").strip()
                         if not text:
                             continue

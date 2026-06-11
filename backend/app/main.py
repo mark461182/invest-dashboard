@@ -27,6 +27,36 @@ async def lifespan(app: FastAPI):
 
     seed_task = asyncio.create_task(asyncio.to_thread(seed_if_empty))
 
+    def _catch_up() -> None:
+        """컴퓨터가 꺼져 있던 공백 메우기 — 스케줄러는 꺼진 시간의 잡을 안 돌리므로
+        부팅 시 일봉이 뒤처졌으면 즉시 수집하고, 최근 공시도 당겨온다."""
+        try:
+            from datetime import date
+
+            from sqlalchemy import func, select
+
+            from .database import SessionLocal
+            from .models import DailyPrice
+
+            with SessionLocal() as db:
+                last = db.execute(
+                    select(func.max(DailyPrice.date)).where(DailyPrice.code == "KS11")
+                ).scalar()
+            if last is None:
+                return  # 첫 부팅 — seed_if_empty가 처리
+            if (date.today() - last).days >= 1:
+                from .services.collectors.prices import collect_daily_prices
+
+                logger.info("부팅 캐치업: 일봉 최신화 (마지막 %s)", last)
+                collect_daily_prices()
+            from .services.collectors.disclosures import collect_disclosures
+
+            collect_disclosures(days=3)
+        except Exception:
+            logger.exception("부팅 캐치업 실패 (계속)")
+
+    catch_up_task = asyncio.create_task(asyncio.to_thread(_catch_up))
+
     start_scheduler()
 
     upstreams = []
@@ -75,6 +105,7 @@ async def lifespan(app: FastAPI):
             pass
     stop_scheduler()
     seed_task.cancel()
+    catch_up_task.cancel()
 
 
 app = FastAPI(title="invest-dashboard", lifespan=lifespan)
