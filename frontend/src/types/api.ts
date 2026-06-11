@@ -218,6 +218,43 @@ export interface FxResponse {
   date: string;
 }
 
+/* ---- AI 멘토 ---- */
+
+export interface AiStatus {
+  available: boolean;
+  model: string;
+}
+
+export interface AiHistoryItem {
+  id: number;
+  role: "user" | "assistant";
+  content: string;
+  code: string | null;
+  created_at: string;
+}
+
+export interface AiKnowledgeNote {
+  concept: string;
+  summary: string;
+  level: "입문" | "감잡음" | "이해" | "설명가능" | string;
+  evidence_count: number;
+  last_seen: string;
+}
+
+export interface AiProfileTrait {
+  trait: string;
+  basis: string;
+  evidence_count: number;
+  confidence: number;
+}
+
+export interface AiProfile {
+  available: boolean;
+  stats: { total_messages: number; unprofiled_messages: number };
+  notes: AiKnowledgeNote[];
+  traits: AiProfileTrait[];
+}
+
 /* ---- WS 메시지 ---- */
 
 export interface WsQuote {

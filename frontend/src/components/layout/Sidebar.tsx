@@ -1,6 +1,6 @@
 "use client";
 
-import { Briefcase, LayoutDashboard } from "lucide-react";
+import { Brain, Briefcase, LayoutDashboard } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
@@ -10,6 +10,7 @@ import { useQuotes } from "@/stores/quotes";
 const NAV = [
   { href: "/", label: "마켓", icon: LayoutDashboard },
   { href: "/portfolio", label: "포트폴리오", icon: Briefcase },
+  { href: "/profile", label: "내 프로필", icon: Brain },
 ];
 
 export function Sidebar() {

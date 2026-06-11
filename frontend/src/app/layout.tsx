@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { ChatDock } from "@/components/ai/ChatDock";
 import { Sidebar } from "@/components/layout/Sidebar";
 import { TopBar } from "@/components/layout/TopBar";
 
@@ -21,6 +22,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
             <main className="min-h-0 flex-1 overflow-y-auto p-5">{children}</main>
           </div>
         </div>
+        <ChatDock />
       </body>
     </html>
   );

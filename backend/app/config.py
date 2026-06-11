@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     krx_id: str = ""
     krx_pw: str = ""
 
+    # AI 금융 멘토 (Claude API)
+    anthropic_api_key: str = ""
+    anthropic_model: str = "claude-opus-4-8"
+
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
     @property
@@ -68,6 +72,10 @@ class Settings(BaseSettings):
     @property
     def has_finnhub(self) -> bool:
         return bool(self.finnhub_api_key)
+
+    @property
+    def has_anthropic(self) -> bool:
+        return bool(self.anthropic_api_key)
 
 
 @lru_cache

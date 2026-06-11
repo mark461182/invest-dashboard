@@ -69,6 +69,12 @@ def start_scheduler() -> None:
         CronTrigger(day_of_week="sun", hour=9, minute=0),
         id="listings",
     )
+    # AI 학습자 프로필 야간 합성 (키 없거나 새 Q&A 부족하면 내부에서 스킵)
+    sched.add_job(
+        _safe("app.services.ai.profile.synthesize_profile_job"),
+        CronTrigger(hour=4, minute=30),
+        id="ai_profile_synthesis",
+    )
 
     sched.start()
     _scheduler = sched

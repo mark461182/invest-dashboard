@@ -98,3 +98,44 @@ class WatchlistItem(Base):
     code: Mapped[str] = mapped_column(String(20), unique=True)
     rank: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class AiMessage(Base):
+    """AI 멘토와의 Q&A 로그 — 야간 프로필 합성의 원천 데이터."""
+
+    __tablename__ = "ai_messages"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    role: Mapped[str] = mapped_column(String(10))  # user | assistant
+    content: Mapped[str] = mapped_column(Text)
+    code: Mapped[str | None] = mapped_column(String(20), index=True, nullable=True)  # 보던 종목
+    page: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    profiled: Mapped[bool] = mapped_column(Boolean, default=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow, index=True)
+
+
+class KnowledgeNote(Base):
+    """금융 개념별 사용자의 이해 수준 — 프로필 합성이 갱신."""
+
+    __tablename__ = "knowledge_notes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    concept: Mapped[str] = mapped_column(String(100), unique=True)
+    summary: Mapped[str] = mapped_column(Text)  # 사용자가 어디까지 이해했는지
+    level: Mapped[str] = mapped_column(String(10))  # 입문|감잡음|이해|설명가능
+    evidence_count: Mapped[int] = mapped_column(Integer, default=1)
+    first_seen: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    last_seen: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class ProfileTrait(Base):
+    """투자/학습 경향 — 근거 3회 이상일 때만 합성이 생성 (확증편향 방지)."""
+
+    __tablename__ = "profile_traits"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    trait: Mapped[str] = mapped_column(Text, unique=True)
+    basis: Mapped[str] = mapped_column(Text)  # 근거 요약
+    evidence_count: Mapped[int] = mapped_column(Integer, default=0)
+    confidence: Mapped[float] = mapped_column(Float, default=0.0)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
