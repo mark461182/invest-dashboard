@@ -62,5 +62,5 @@ cd backend && .venv/bin/python -m pytest   # 구독 매니저 / KIS 토큰 / dra
 
 - 실시간 등록 우선순위: 종목 상세 > 워치리스트 > 보유종목. 화면 이탈 시 자동 해제.
 - pykrx/FDR은 스크래핑 기반 — 실패 시 DB 캐시로 표시(graceful degradation).
-- 토스 Open API 잔고 endpoint 경로는 공식 문서 확정 전이라 `TOSS_BASE_URL`/`TOSS_BALANCE_PATH` env로 분리해뒀다. 실패 시 자동으로 KIS 폴백.
+- 토스 Open API는 공식 스펙 기준으로 연동: `POST /oauth2/token` → `GET /api/v1/holdings` (X-Tossinvest-Account). `TOSS_ACCOUNT_SEQ` 비우면 `GET /api/v1/accounts`에서 자동 선택. 실패 시 자동으로 KIS 폴백. 시세/주문 API(`/api/v1/prices`, `/api/v1/orders` 등)도 스펙에 있어 추후 확장 가능.
 - DB는 SQLite(기본). `DATABASE_URL`로 PostgreSQL 전환 가능(SQLAlchemy 2.0).

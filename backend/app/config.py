@@ -23,9 +23,10 @@ class Settings(BaseSettings):
 
     toss_client_id: str = ""
     toss_client_secret: str = ""
-    toss_account_seq: str = ""
-    toss_base_url: str = "https://api.tossinvest.com"
-    toss_balance_path: str = "/api/v1/account/balance"
+    toss_account_seq: str = ""  # 비우면 GET /api/v1/accounts로 자동 선택
+    # 공식 스펙 확인됨 (openapi.tossinvest.com/openapi-docs/latest/openapi.json)
+    toss_base_url: str = "https://openapi.tossinvest.com"
+    toss_balance_path: str = "/api/v1/holdings"
 
     dart_api_key: str = ""
     finnhub_api_key: str = ""

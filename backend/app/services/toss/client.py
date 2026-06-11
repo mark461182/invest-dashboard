@@ -1,10 +1,13 @@
 """토스증권 Open API 클라이언트 (REST 폴링 전용 — 웹소켓 없음).
 
-- OAuth2 client_credentials 토큰 → 파일캐시 backend/data/toss_token.json (만료 60초 전 갱신)
-- 잔고 조회: GET {base}{settings.toss_balance_path}
-  헤더 Authorization: Bearer ..., X-Tossinvest-Account: settings.toss_account_seq
-- 응답 스키마가 공식문서 미확정이라 후보 키 목록으로 방어적 매핑한다.
-- 1초 최소 호출 간격 (토스 폴링 한도 보호).
+공식 스펙 기준 (https://openapi.tossinvest.com/openapi-docs/latest/openapi.json, 2026-06 확인):
+- 토큰: POST /oauth2/token (form-urlencoded client_credentials) → Bearer
+- 계좌: GET /api/v1/accounts → result[].accountSeq (TOSS_ACCOUNT_SEQ 비우면 자동 선택)
+- 잔고: GET /api/v1/holdings, 헤더 X-Tossinvest-Account: {accountSeq}
+  응답 result.items[]: symbol/name/marketCountry/currency/quantity/lastPrice/
+  averagePurchasePrice/marketValue.amount/profitLoss.{amount,rate} (숫자는 decimal 문자열)
+- 스펙 외 응답이 와도 후보 키 폴백 매핑으로 한 번 더 시도한다.
+- 토큰 파일캐시 backend/data/toss_token.json (만료 60초 전 갱신), 1초 최소 호출 간격.
 """
 
 import asyncio
@@ -201,7 +204,53 @@ def _find_cash(node: Any, depth: int = 0) -> float | None:
     return None
 
 
+def _map_holding_spec(item: dict) -> dict | None:
+    """공식 스펙(HoldingsItem) 정확 매핑. symbol 없으면 None → 폴백 경로로."""
+    code = str(item.get("symbol") or "").strip()
+    if not code:
+        return None
+    qty = to_float(item.get("quantity"))
+    if qty is None:
+        return None
+    market = str(item.get("marketCountry") or "").upper()
+    if market not in ("KR", "US"):
+        market = "KR" if is_kr_code(code) else "US"
+    currency = str(item.get("currency") or "").upper()
+    if currency not in ("KRW", "USD"):
+        currency = "KRW" if market == "KR" else "USD"
+
+    avg_price = to_float(item.get("averagePurchasePrice"))
+    current_price = to_float(item.get("lastPrice"))
+    market_value = item.get("marketValue") if isinstance(item.get("marketValue"), dict) else {}
+    profit_loss = item.get("profitLoss") if isinstance(item.get("profitLoss"), dict) else {}
+
+    value = to_float(market_value.get("amount"))
+    if value is None and current_price is not None:
+        value = qty * current_price
+    pnl = to_float(profit_loss.get("amount"))
+    rate = to_float(profit_loss.get("rate"))  # 소수비율 (0.1077 = 10.77%)
+    pnl_pct = rate * 100 if rate is not None else None
+    if pnl is None and value is not None and avg_price is not None:
+        pnl = value - qty * avg_price
+
+    return {
+        "code": code,
+        "name": str(item.get("name") or code).strip(),
+        "market": market,
+        "currency": currency,
+        "qty": qty,
+        "avg_price": avg_price if avg_price is not None else 0.0,
+        "current_price": current_price,
+        "value": value,
+        "pnl": pnl,
+        "pnl_pct": pnl_pct,
+    }
+
+
 def _map_holding(item: dict) -> dict | None:
+    spec_mapped = _map_holding_spec(item)
+    if spec_mapped is not None:
+        return spec_mapped
     code_raw = _pick(item, _CODE_KEYS)
     if code_raw is None:
         return None
@@ -250,7 +299,14 @@ def _map_holding(item: dict) -> dict | None:
 
 
 def _map_balance_body(body: Any) -> dict:
-    items = _find_holdings_list(body)
+    # 공식 스펙: ApiResponse envelope → result(HoldingsOverview).items
+    items: list[dict] | None = None
+    if isinstance(body, dict):
+        result = body.get("result")
+        if isinstance(result, dict) and isinstance(result.get("items"), list):
+            items = [x for x in result["items"] if isinstance(x, dict)]
+    if items is None:
+        items = _find_holdings_list(body)  # 스펙 외 응답 폴백
     if items is None:
         raise TossError(
             "TOSS_FAILED: schema mapping failed (holdings list not found) "
@@ -272,13 +328,50 @@ def _map_balance_body(body: Any) -> dict:
     }
 
 
+# ---- 계좌 식별 -------------------------------------------------------------
+_account_seq_cache: str | None = None
+
+
+async def _resolve_account_seq(client: httpx.AsyncClient, token: str) -> str:
+    """X-Tossinvest-Account 값. env 비어 있으면 GET /api/v1/accounts에서 자동 선택."""
+    global _account_seq_cache
+    if settings.toss_account_seq:
+        return settings.toss_account_seq
+    if _account_seq_cache is not None:
+        return _account_seq_cache
+
+    try:
+        resp = await client.get(
+            f"{settings.toss_base_url}/api/v1/accounts",
+            headers={"Authorization": f"Bearer {token}"},
+        )
+    except httpx.HTTPError as exc:
+        raise TossError(f"TOSS_FAILED: accounts network error {exc}") from exc
+    if resp.status_code != 200:
+        raise TossError(f"TOSS_FAILED: accounts {resp.status_code} {_body_snippet(resp)}")
+    try:
+        accounts = resp.json().get("result") or []
+    except json.JSONDecodeError as exc:
+        raise TossError(f"TOSS_FAILED: accounts invalid json {_body_snippet(resp)}") from exc
+
+    # 현재 토스는 BROKERAGE(종합매매)만 지원 — 있으면 그것, 없으면 첫 계좌
+    brokerage = [a for a in accounts if a.get("accountType") == "BROKERAGE"]
+    chosen = (brokerage or accounts or [None])[0]
+    if not chosen or chosen.get("accountSeq") is None:
+        raise TossError("TOSS_FAILED: 사용 가능한 계좌가 없습니다 (GET /api/v1/accounts)")
+    _account_seq_cache = str(chosen["accountSeq"])
+    logger.info("토스 accountSeq 자동 선택: %s (type=%s)", _account_seq_cache, chosen.get("accountType"))
+    return _account_seq_cache
+
+
 # ---- 잔고 조회 -------------------------------------------------------------
 async def _request_balance(client: httpx.AsyncClient) -> dict:
     token = await _get_access_token(client)
+    account_seq = await _resolve_account_seq(client, token)
     url = f"{settings.toss_base_url}{settings.toss_balance_path}"
     headers = {
         "Authorization": f"Bearer {token}",
-        "X-Tossinvest-Account": settings.toss_account_seq,
+        "X-Tossinvest-Account": account_seq,
     }
     try:
         resp = await client.get(url, headers=headers)
