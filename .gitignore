@@ -1,0 +1,26 @@
+# env / secrets
+.env
+.env.local
+*.local.env
+
+# python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+backend/data/*.db
+backend/data/*.db-*
+backend/data/kis_token.json
+backend/data/toss_token.json
+
+# node
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+npm-debug.log*
+
+# misc
+.DS_Store
+*.log
+.gstack/
