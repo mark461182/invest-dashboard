@@ -156,8 +156,34 @@ export interface EarningsEvent {
   symbol: string;
   date: string;
   hour: string;
+  kst_label?: string;
   eps_estimate: number | null;
   eps_actual: number | null;
+}
+
+/* ---- 수급 (외국인/기관) ---- */
+
+export interface InvestorDaily {
+  date: string;
+  close: number | null;
+  inst_value: number; // 억원 (네이버=추정, KRX=정확)
+  frgn_value: number;
+  indi_value: number | null;
+  frgn_ratio: number | null; // 외국인 보유율 %
+}
+
+export interface InvestorFlows {
+  available: boolean;
+  reason?: string;
+  source: "krx" | "naver" | null;
+  unit?: string;
+  daily: InvestorDaily[];
+  breakdown: {
+    available: boolean;
+    reason?: string;
+    window?: string;
+    items?: { name: string; value: number }[];
+  };
 }
 
 export interface EconomicEvent {

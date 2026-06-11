@@ -7,6 +7,7 @@ import { CandleChart } from "@/components/stock/CandleChart";
 import { DisclosuresTab } from "@/components/stock/DisclosuresTab";
 import { DrawdownTab } from "@/components/stock/DrawdownTab";
 import { FundamentalsTab } from "@/components/stock/FundamentalsTab";
+import { InvestorsTab } from "@/components/stock/InvestorsTab";
 import { NewsTab } from "@/components/stock/NewsTab";
 import { OrderBookPanel } from "@/components/stock/OrderBookPanel";
 import { StockHeader } from "@/components/stock/StockHeader";
@@ -19,6 +20,7 @@ import type { StockDetail } from "@/types/api";
 
 const TAB_DEFS = [
   { value: "fundamentals", label: "펀더멘탈" },
+  { value: "investors", label: "수급" },
   { value: "drawdown", label: "Drawdown" },
   { value: "disclosures", label: "공시" },
   { value: "news", label: "뉴스" },
@@ -103,6 +105,11 @@ export default function StockDetailPage({ params }: { params: { code: string } }
           {opened.includes("fundamentals") && (
             <div className={tab === "fundamentals" ? undefined : "hidden"}>
               <FundamentalsTab code={code} />
+            </div>
+          )}
+          {opened.includes("investors") && (
+            <div className={tab === "investors" ? undefined : "hidden"}>
+              <InvestorsTab code={code} />
             </div>
           )}
           {opened.includes("drawdown") && (

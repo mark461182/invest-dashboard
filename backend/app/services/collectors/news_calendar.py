@@ -2,7 +2,7 @@
 
 import logging
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from ...config import settings
 from ...market_hours import KST, now_kst
@@ -42,11 +42,17 @@ def _cache_set(key: str, data) -> None:
 
 
 def _week_range() -> tuple[str, str]:
-    """이번 주 월~일 (KST 기준) ISO 날짜."""
+    """오늘부터 2주 (KST 기준) — D-day 표시용으로 앞을 넓게 본다."""
     today = now_kst().date()
-    monday = today - timedelta(days=today.weekday())
-    sunday = monday + timedelta(days=6)
-    return monday.isoformat(), sunday.isoformat()
+    return today.isoformat(), (today + timedelta(days=14)).isoformat()
+
+
+#: 어닝 발표 시점 → 한국시간 힌트
+_HOUR_KST = {
+    "bmo": "한국시간 당일 저녁 (美 개장 전)",
+    "amc": "한국시간 다음날 새벽 (美 마감 후)",
+    "dmh": "美 장중",
+}
 
 
 def get_calendar() -> dict:
@@ -75,11 +81,13 @@ def get_calendar() -> dict:
             sym = item.get("symbol")
             if sym not in us_symbols:
                 continue
+            hour = item.get("hour") or ""
             result["earnings"].append(
                 {
                     "symbol": sym,
                     "date": item.get("date") or "",
-                    "hour": item.get("hour") or "",
+                    "hour": hour,
+                    "kst_label": _HOUR_KST.get(hour, ""),
                     "eps_estimate": item.get("epsEstimate"),
                     "eps_actual": item.get("epsActual"),
                 }
@@ -100,6 +108,14 @@ def get_calendar() -> dict:
         for item in (resp or {}).get("economicCalendar") or []:
             raw_time = str(item.get("time") or "").replace("T", " ")
             d, _, t = raw_time.partition(" ")
+            # Finnhub 경제 캘린더 시각은 UTC — KST로 변환
+            try:
+                dt_kst = datetime.strptime(raw_time[:16], "%Y-%m-%d %H:%M").replace(
+                    tzinfo=timezone.utc
+                ).astimezone(KST)
+                d, t = dt_kst.strftime("%Y-%m-%d"), dt_kst.strftime("%H:%M")
+            except ValueError:
+                pass  # 파싱 실패 시 원본 유지
             result["economic"].append(
                 {
                     "event": item.get("event") or "",

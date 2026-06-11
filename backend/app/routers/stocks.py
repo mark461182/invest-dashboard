@@ -430,3 +430,12 @@ async def stock_news(code: str, limit: int = 20):
     if is_kr_code(code):
         return []
     return await asyncio.to_thread(news_calendar.get_company_news, code, limit)
+
+
+# ---------------------------------------------------------------- investors
+@router.get("/{code}/investors")
+async def stock_investors(code: str):
+    """외국인/기관 수급 (KR 전용 — KRX 정밀 또는 네이버 추정)."""
+    from ..services.collectors.investors import get_investor_flows
+
+    return await asyncio.to_thread(get_investor_flows, _norm_code(code))

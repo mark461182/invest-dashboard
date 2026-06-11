@@ -8,6 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { api } from "@/lib/api";
 import { streamAiChat } from "@/lib/ai";
 import { cn } from "@/lib/utils";
+import { useChatUI } from "@/stores/chat";
 import type { AiHistoryItem, AiStatus } from "@/types/api";
 
 interface ChatMessage {
@@ -33,6 +34,17 @@ export function ChatDock() {
   useEffect(() => {
     api<AiStatus>("/api/ai/status").then(setStatus).catch(() => setStatus(null));
   }, []);
+
+  // 외부(캘린더 지표 클릭 등)에서 "멘토에게 묻기" → 독 열고 질문 프리필
+  const openTick = useChatUI((s) => s.openTick);
+  const consumePrefill = useChatUI((s) => s.consumePrefill);
+  useEffect(() => {
+    if (openTick === 0) return;
+    const q = consumePrefill();
+    setOpen(true);
+    if (q) setInput(q);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openTick]);
 
   // 처음 열 때 최근 히스토리 로드
   useEffect(() => {
