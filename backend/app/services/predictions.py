@@ -9,12 +9,14 @@
 
 import logging
 from datetime import date, datetime, timedelta
+from typing import Literal
 
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from ..config import settings
 from ..database import SessionLocal
-from ..models import DailyPrice, Prediction, Stock
-from ..utils import is_kr_code
+from ..models import DailyPrice, NewsFlash, Prediction, Stock
 
 logger = logging.getLogger(__name__)
 
@@ -148,8 +150,120 @@ def set_status(pred_id: int, status: str, note: str = "") -> dict | None:
         return _to_dict(p)
 
 
+class MacroVerdict(BaseModel):
+    status: Literal["correct", "wrong", "unclear"]
+    note: str = Field(description="판정 근거 1~2문장. 한국어")
+
+
+def _macro_context(p: Prediction) -> str:
+    """매크로 예측 판정용 컨텍스트 — 예측 기간의 시장 변화 + 관련 속보."""
+    lines: list[str] = []
+    start = p.created_at.date()
+    end = min(p.due_date, date.today())
+    with SessionLocal() as db:
+        # 기간 중 주요 지표 변화
+        for code, name in [("KS11", "KOSPI"), ("US500", "S&P500"), ("USDKRW", "원/달러"), ("VIX", "VIX")]:
+            rows = db.execute(
+                select(DailyPrice.date, DailyPrice.close)
+                .where(DailyPrice.code == code, DailyPrice.date >= start, DailyPrice.date <= end)
+                .order_by(DailyPrice.date.asc())
+            ).all()
+            if len(rows) >= 2 and rows[0][1]:
+                chg = (rows[-1][1] / rows[0][1] - 1) * 100
+                lines.append(f"{name}: {rows[0][1]:,.1f} → {rows[-1][1]:,.1f} ({chg:+.1f}%)")
+        # 주제 키워드가 포함된 속보 (미검증 라벨)
+        keywords = [w for w in p.subject.split() if len(w) >= 2][:3]
+        if keywords:
+            flashes = (
+                db.execute(
+                    select(NewsFlash)
+                    .where(NewsFlash.ts >= datetime.combine(start, datetime.min.time()))
+                    .order_by(NewsFlash.ts.desc())
+                    .limit(200)
+                )
+                .scalars()
+                .all()
+            )
+            hits = [f for f in flashes if any(k in f.text for k in keywords)][:8]
+            for f in hits:
+                lines.append(f"속보(미검증) {f.ts.strftime('%m-%d')}: {f.summary or f.text[:60]}")
+    return "\n".join(lines) if lines else "(참고 데이터 없음)"
+
+
+def _llm_judge(p: Prediction, context: str) -> MacroVerdict | None:
+    prompt = (
+        "사용자의 매크로/경제 예측이 만기됐다. 아래 참고 데이터만 근거로 판정하라.\n"
+        "확실한 근거가 없으면 반드시 unclear로 답하라 — 억지 판정 금지.\n\n"
+        f"[예측] {p.subject} / 방향: {p.direction} / 기간: {p.created_at.date()} ~ {p.due_date}\n"
+        f"[원문] {p.statement}\n\n[참고 데이터]\n{context}"
+    )
+    try:
+        if settings.ai_backend == "openai":
+            from openai import OpenAI
+
+            completion = OpenAI(api_key=settings.openai_api_key).beta.chat.completions.parse(
+                model=settings.openai_screening_model,
+                messages=[{"role": "user", "content": prompt}],
+                response_format=MacroVerdict,
+            )
+            return completion.choices[0].message.parsed
+        from anthropic import Anthropic
+
+        response = Anthropic(api_key=settings.anthropic_api_key).messages.parse(
+            model=settings.anthropic_screening_model,
+            max_tokens=2000,
+            messages=[{"role": "user", "content": prompt}],
+            output_format=MacroVerdict,
+        )
+        return response.parsed_output
+    except Exception:
+        logger.exception("매크로 예측 LLM 판정 실패 #%d", p.id)
+        return None
+
+
+def evaluate_macro_predictions() -> int:
+    """기한 도래한 매크로 예측을 LLM으로 자동 판정. 근거 부족하면 unclear (수동 가능)."""
+    if not settings.has_ai:
+        return 0
+    evaluated = 0
+    today = date.today()
+    with SessionLocal() as db:
+        rows = (
+            db.execute(
+                select(Prediction).where(
+                    Prediction.status == "pending",
+                    Prediction.due_date <= today,
+                    Prediction.code.is_(None),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        ids = [p.id for p in rows]
+    for pid in ids:
+        with SessionLocal() as db:
+            p = db.get(Prediction, pid)
+            if p is None:
+                continue
+            verdict = _llm_judge(p, _macro_context(p))
+            if verdict is None:
+                continue
+            p.status = verdict.status
+            p.eval_note = f"자동판정(AI): {verdict.note}"
+            p.evaluated_at = datetime.utcnow()
+            db.commit()
+            evaluated += 1
+    if evaluated:
+        logger.info("매크로 예측 자동판정: %d건", evaluated)
+    return evaluated
+
+
 def evaluate_due_predictions() -> int:
-    """기한 도래한 종목 예측 자동 판정 (스케줄러 매일 16:00)."""
+    """기한 도래 예측 자동 판정 (스케줄러 매일 16:00) — 종목(가격) + 매크로(LLM)."""
+    return _evaluate_stock_predictions() + evaluate_macro_predictions()
+
+
+def _evaluate_stock_predictions() -> int:
     evaluated = 0
     today = date.today()
     with SessionLocal() as db:

@@ -10,7 +10,7 @@ import { aiHttpBase } from "@/lib/ai";
 import { changeColorClass, cn } from "@/lib/utils";
 import type { Briefing } from "@/types/api";
 
-const MIN_GAP_HOURS = 12; // 이만큼 부재했을 때만 자동 표시
+const MIN_GAP_HOURS = 6; // 이만큼 부재했을 때만 자동 표시
 const SESSION_KEY = "briefing-shown";
 
 /** 부재중 브리핑 — 오랜만에 대시보드를 열면 놓친 것들을 모아 보여준다 */

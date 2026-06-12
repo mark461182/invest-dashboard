@@ -217,7 +217,7 @@ export default function ProfilePage() {
                     </div>
                     <p className="mt-1 text-xs text-muted">{p.statement}</p>
                     {p.eval_note ? <p className="tnum mt-1 text-[11px] text-muted/80">{p.eval_note}</p> : null}
-                    {p.status === "pending" && p.code == null ? (
+                    {p.status === "unclear" || (p.status === "pending" && p.code == null) ? (
                       <div className="mt-2 flex gap-2">
                         <button
                           type="button"
