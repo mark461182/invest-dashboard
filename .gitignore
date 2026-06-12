@@ -25,3 +25,6 @@ npm-debug.log*
 *.log
 .gstack/
 backend/docs_cache/
+
+# 런타임 데이터 (텔레그램 세션 = 인증키, DB, KIS 토큰)
+backend/data/

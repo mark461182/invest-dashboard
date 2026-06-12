@@ -41,7 +41,7 @@ def _split(text: str) -> list[str]:
     return [text[i : i + _MSG_LIMIT] for i in range(0, len(text), _MSG_LIMIT)]
 
 
-async def _answer(client, question: str) -> None:
+async def _answer(client, question: str, reply_to: int | None = None) -> None:
     from .mentor import stream_chat
 
     async with _lock:
@@ -55,7 +55,8 @@ async def _answer(client, question: str) -> None:
             logger.exception("텔레그램 멘토 답변 생성 실패")
             answer = f"답변 생성 실패: {e}"
         for piece in _split(REPLY_PREFIX + answer):
-            sent = await client.send_message("me", piece)
+            # 질문 메시지에 답장으로 연결 — Saved Messages에서 Q→A가 묶여 보인다
+            sent = await client.send_message("me", piece, reply_to=reply_to)
             _own_ids.add(sent.id)
         if len(_own_ids) > 500:
             _own_ids.clear()  # 메모리 캡 — 마커 필터가 1차 방어라 비워도 안전
@@ -75,7 +76,7 @@ def register(client) -> None:
             if not should_handle(text, event.message.fwd_from is not None, event.message.id):
                 return
             logger.info("텔레그램 멘토 질문: %.60s", text)
-            await _answer(client, text)
+            await _answer(client, text, reply_to=event.message.id)
         except Exception:
             logger.exception("텔레그램 멘토 채팅 처리 실패")
 

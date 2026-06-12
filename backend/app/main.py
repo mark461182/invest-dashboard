@@ -96,8 +96,20 @@ async def lifespan(app: FastAPI):
     except Exception:
         logger.exception("텔레그램 리스너 시작 실패 — 계속")
 
+    # 전용 멘토 봇 (TELEGRAM_BOT_TOKEN 있으면 활성)
+    from .services.ai.telegram_bot import bot as mentor_bot
+
+    try:
+        await mentor_bot.start()
+    except Exception:
+        logger.exception("멘토 봇 시작 실패 — 계속")
+
     yield
 
+    try:
+        await mentor_bot.stop()
+    except Exception:
+        pass
     try:
         await flash_listener.stop()
     except Exception:

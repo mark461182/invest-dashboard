@@ -1,6 +1,6 @@
-"""AI 금융 멘토 — Claude API 스트리밍 채팅.
+"""AI 금융 멘토 — 스트리밍 채팅 (OpenAI Responses API / Anthropic).
 
-- 모델: settings.anthropic_model (기본 claude-opus-4-8), adaptive thinking
+- 모델 라우팅: 단순 질문은 스크리닝 모델, 토론·작업·검색은 메인 모델 (_pick_model)
 - 컨텍스트: 대시보드 DB 스냅샷 + 학습자 프로필(지식 노트/경향) + 최근 대화
 - 모든 Q&A는 ai_messages에 저장 → 야간 프로필 합성의 원천 데이터
 """
@@ -446,6 +446,12 @@ async def stream_chat(question: str, code: str | None = None, page: str | None =
     history = await asyncio.to_thread(_load_history)
 
     system = f"{SYSTEM_PROMPT}\n\n[학습자 프로필]\n{profile}"
+    if page == "telegram":
+        system += (
+            "\n\n[전송 채널: 텔레그램]\n이 답변은 텔레그램 채팅 말풍선으로 표시된다. "
+            "문단을 1~3문장 단위로 짧게 끊고 빈 줄로 구분해라. "
+            "핵심 결론·수치는 **볼드**로 강조해도 된다(텔레그램 마크다운). 긴 문단 하나로 뭉치지 마라."
+        )
     user_content = question
     if context:
         user_content = f"[대시보드 데이터]\n{context}\n\n[질문]\n{question}"

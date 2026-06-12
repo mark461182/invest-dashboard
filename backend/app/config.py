@@ -49,6 +49,7 @@ class Settings(BaseSettings):
     telegram_api_id: str = ""
     telegram_api_hash: str = ""
     telegram_channels: str = ""  # @핸들 쉼표구분
+    telegram_bot_token: str = ""  # 전용 멘토 봇 (BotFather 발급) — 있으면 봇 채팅 활성
 
     cors_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
 
@@ -95,6 +96,10 @@ class Settings(BaseSettings):
     @property
     def has_telegram(self) -> bool:
         return bool(self.telegram_api_id and self.telegram_api_hash and self.telegram_channel_list)
+
+    @property
+    def has_telegram_bot(self) -> bool:
+        return bool(self.telegram_api_id and self.telegram_api_hash and self.telegram_bot_token)
 
     @property
     def ai_screening_model(self) -> str | None:
