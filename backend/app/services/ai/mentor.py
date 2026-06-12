@@ -48,7 +48,9 @@ SYSTEM_PROMPT = """너는 개인 투자 대시보드에 내장된 한국어 금�
    묻지 말고 능동적으로 검색하고, 필요하면 여러 번 검색해 교차 확인하라.
    단, 검색 전에 [대시보드 데이터]의 속보·공시에 같은 정보가 이미 있는지 먼저 확인하고 있으면 그걸 써라
    — 검색은 비용·지연이 있다. 국내 실시간 소식은 속보가, 과거 자료·해외·공식 수치 확인은 검색이 우선이다.
-   검색 결과를 인용할 땐 출처 매체와 날짜를 붙이고, 대시보드 수치와는 다른 외부 정보임을 구분해 말하라."""
+   검색 결과를 인용할 땐 출처 매체와 날짜를 붙이고, 대시보드 수치와는 다른 외부 정보임을 구분해 말하라.
+11. 과거 대화 회상: 사용자가 과거 대화를 언급하면("전에 물어봤던", "지난번에 말한") search_history로 찾아
+   근거를 갖고 답하라. 예전 생각과 지금 질문이 달라졌으면 그 변화를 짚어주면 학습에 좋다."""
 
 
 def _load_profile_block() -> str:
@@ -99,6 +101,39 @@ def _save_message(role: str, content: str, code: str | None, page: str | None) -
             db.commit()
     except Exception:
         logger.exception("AI 메시지 저장 실패")
+
+
+def _search_history(query: str) -> dict:
+    """과거 Q&A 키워드 검색 — 전 키워드 AND 매칭, 없으면 첫 키워드로 완화. 최신순 8건."""
+    terms = [t for t in (query or "").split() if t][:5]
+    if not terms:
+        return {"error": "검색어 없음"}
+    with SessionLocal() as db:
+        stmt = select(AiMessage)
+        for t in terms:
+            stmt = stmt.where(AiMessage.content.ilike(f"%{t}%"))
+        rows = db.execute(stmt.order_by(AiMessage.id.desc()).limit(8)).scalars().all()
+        if not rows and len(terms) > 1:
+            rows = (
+                db.execute(
+                    select(AiMessage)
+                    .where(AiMessage.content.ilike(f"%{terms[0]}%"))
+                    .order_by(AiMessage.id.desc())
+                    .limit(8)
+                )
+                .scalars()
+                .all()
+            )
+        matches = [
+            {
+                "when": r.created_at.isoformat(timespec="minutes"),
+                "role": "사용자" if r.role == "user" else "멘토",
+                "content": r.content[:300],
+                "code": r.code,
+            }
+            for r in rows
+        ]
+    return {"matches": matches} if matches else {"matches": [], "note": "일치하는 과거 대화 없음"}
 
 
 _anthropic_client = None
@@ -227,6 +262,23 @@ ALERT_TOOLS = [
     {
         "type": "function",
         "function": {
+            "name": "search_history",
+            "description": (
+                "과거 대화(Q&A) 기록 검색. 사용자가 '전에 물어봤던', '지난번에 말한' 등 과거 대화를 "
+                "언급하거나, 사용자의 예전 질문·생각을 회상할 필요가 있을 때 사용. 최근 6턴 밖의 기록도 찾는다."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "검색 키워드 (공백 구분, 예: '삼성전자 PER')"}
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "web_search",
             "description": (
                 "웹에서 최신 정보 검색. 대시보드 데이터에 없는 정보 — 경제 지표 발표 결과, 중앙은행 결정, "
@@ -284,6 +336,8 @@ async def _exec_tool(name: str, args: dict) -> str:
 
         ok = await asyncio.to_thread(pred_svc.delete_prediction, int(args.get("prediction_id", 0)))
         result = {"deleted": ok}
+    elif name == "search_history":
+        result = await asyncio.to_thread(_search_history, args.get("query", ""))
     elif name == "web_search":
         from .websearch import web_search
 

@@ -163,6 +163,11 @@ class TelegramFlashListener:
             client.add_event_handler(on_message, events.NewMessage(chats=entities))
             logger.info("텔레그램 속보 리스너 시작: %d개 채널", len(entities))
 
+            # 같은 클라이언트에 '나에게 보내기' 양방향 멘토 채팅도 단다
+            from ..ai.telegram_chat import register as register_mentor_chat
+
+            register_mentor_chat(client)
+
             # 콜드스타트 백필: 채널당 최근 30개 — 컴퓨터 꺼져 있던 동안 놓친 속보를
             # 재부팅 시 메운다 (중복은 _save_flash가 무시, 이미 스크리닝된 건 재호출 없음)
             for entity in entities:
