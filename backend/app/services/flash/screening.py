@@ -63,6 +63,7 @@ def screen_flash(text: str) -> FlashScreen | None:
 
             completion = OpenAI(api_key=settings.openai_api_key).beta.chat.completions.parse(
                 model=settings.openai_screening_model,
+                reasoning_effort="low",  # 태깅 작업 — 추론 토큰 절감
                 messages=[{"role": "user", "content": prompt}],
                 response_format=FlashScreen,
             )

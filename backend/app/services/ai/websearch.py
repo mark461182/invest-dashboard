@@ -39,6 +39,7 @@ async def _openai_search(query: str) -> dict:
     client = AsyncOpenAI(api_key=settings.openai_api_key)
     resp = await client.responses.create(
         model=settings.openai_screening_model,
+        reasoning={"effort": "low"},  # 검색·요약 작업 — 추론 토큰 절감
         tools=[{"type": "web_search"}],
         input=_INSTRUCTION + query,
     )

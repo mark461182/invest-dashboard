@@ -293,61 +293,92 @@ async def _exec_tool(name: str, args: dict) -> str:
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
-async def _stream_openai(system: str, messages: list[dict]) -> AsyncIterator[str]:
-    """OpenAI 스트리밍 + 도구 호출 루프 (최대 5라운드 — 웹 검색 여러 번 + 알림/예측 조작 여유)."""
+_ROUTER_PROMPT = (
+    "투자 멘토 챗봇에 들어온 질문을 분류해 simple 또는 deep 한 단어로만 답하라.\n"
+    "simple: 용어·개념 설명, 단순 사실 확인, 화면에 보이는 데이터 해석 요청\n"
+    "deep: 시장 전망·의견·토론, 투자 판단이 걸린 질문, 여러 요인을 엮는 분석, "
+    "알림/예측 기록·삭제 등 작업 요청, 최신 뉴스·웹 검색이 필요한 질문\n"
+    "애매하면 deep."
+)
+
+
+async def _pick_model(question: str, history: list[dict]) -> str:
+    """질문 난이도 라우팅 — simple은 경량 모델, deep·판단 실패는 메인 모델.
+
+    분류 자체는 경량 모델 한 호출(~수십 토큰)이라 비용이 무시할 수준이고,
+    단순 질문을 경량 모델로 보내는 절감 폭(1/20)이 훨씬 크다.
+    """
+    try:
+        client = _get_openai()
+        prev = next((m["content"][:200] for m in reversed(history) if m["role"] == "user"), "")
+        user = f"직전 질문: {prev}\n이번 질문: {question}" if prev else question
+        resp = await client.chat.completions.create(
+            model=settings.openai_screening_model,
+            reasoning_effort="minimal",
+            max_completion_tokens=100,
+            messages=[
+                {"role": "system", "content": _ROUTER_PROMPT},
+                {"role": "user", "content": user},
+            ],
+        )
+        word = (resp.choices[0].message.content or "").strip().lower()
+        if "simple" in word:
+            return settings.openai_screening_model
+    except Exception:
+        logger.exception("질문 라우팅 실패 — 메인 모델로 폴백")
+    return settings.openai_model
+
+
+#: Responses API용 도구 정의 — chat 포맷(ALERT_TOOLS)을 플랫 포맷으로 변환.
+#: strict=False 필수: 우리 스키마는 선택 파라미터가 있어 strict 검증을 통과하지 못한다.
+RESPONSES_TOOLS = [{"type": "function", "strict": False, **t["function"]} for t in ALERT_TOOLS]
+
+
+async def _stream_openai(system: str, messages: list[dict], model: str) -> AsyncIterator[str]:
+    """OpenAI Responses API 스트리밍 + 도구 호출 루프 (최대 5라운드).
+
+    gpt-5.5는 chat/completions에서 함수 도구 + reasoning_effort 조합을 거부한다
+    ("use /v1/responses instead") — Responses API가 정식 경로다.
+    도구 라운드 사이에는 출력 아이템(추론 포함)을 그대로 input에 이어 붙여야 한다.
+    """
     client = _get_openai()
-    convo: list[dict] = [{"role": "system", "content": system}, *messages]
+    convo: list = [*messages]
 
     for _round in range(6):
-        stream = await client.chat.completions.create(
-            model=settings.openai_model,
+        stream = await client.responses.create(
+            model=model,
             stream=True,
-            max_completion_tokens=8000,  # gpt-5 계열은 max_tokens 대신 이 파라미터
-            tools=ALERT_TOOLS,
-            messages=convo,
+            instructions=system,
+            max_output_tokens=8000,
+            reasoning={"effort": "low"},  # 추론 토큰도 출력 단가로 과금 — 멘토링엔 low로 충분
+            tools=RESPONSES_TOOLS,
+            input=convo,
         )
-        tool_acc: dict[int, dict] = {}
-        text_parts: list[str] = []
-        async for chunk in stream:
-            if not chunk.choices:
-                continue
-            delta = chunk.choices[0].delta
-            if delta and delta.content:
-                text_parts.append(delta.content)
-                yield delta.content
-            if delta and delta.tool_calls:
-                for tc in delta.tool_calls:
-                    acc = tool_acc.setdefault(tc.index, {"id": "", "name": "", "arguments": ""})
-                    if tc.id:
-                        acc["id"] = tc.id
-                    if tc.function:
-                        if tc.function.name:
-                            acc["name"] += tc.function.name
-                        if tc.function.arguments:
-                            acc["arguments"] += tc.function.arguments
+        final = None
+        async for event in stream:
+            etype = getattr(event, "type", "")
+            if etype == "response.output_text.delta":
+                yield event.delta
+            elif etype in ("response.completed", "response.incomplete", "response.failed"):
+                final = event.response
 
-        if not tool_acc:
+        if final is None:
+            yield "\n[알림: 응답이 비정상 종료됐어요 — 다시 시도해 주세요]"
+            return
+
+        calls = [item for item in final.output if getattr(item, "type", "") == "function_call"]
+        if not calls:
             return  # 도구 호출 없음 → 최종 답변 완료
 
-        # 도구 실행 라운드 — 결과를 대화에 붙이고 다음 라운드에서 이어 답변
-        tool_calls = [
-            {
-                "id": acc["id"] or f"call_{i}",
-                "type": "function",
-                "function": {"name": acc["name"], "arguments": acc["arguments"] or "{}"},
-            }
-            for i, acc in sorted(tool_acc.items())
-        ]
-        convo.append(
-            {"role": "assistant", "content": "".join(text_parts) or None, "tool_calls": tool_calls}
-        )
-        for tc in tool_calls:
+        # 도구 실행 라운드 — 출력 아이템을 통째로 잇고 결과를 붙여 다음 라운드로
+        convo.extend(final.output)
+        for call in calls:
             try:
-                args = json.loads(tc["function"]["arguments"])
+                args = json.loads(call.arguments or "{}")
             except json.JSONDecodeError:
                 args = {}
-            result = await _exec_tool(tc["function"]["name"], args)
-            convo.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
+            result = await _exec_tool(call.name, args)
+            convo.append({"type": "function_call_output", "call_id": call.call_id, "output": result})
 
     yield "\n[알림: 도구 호출 한도를 초과했어요 — 다시 시도해 주세요]"
 
@@ -366,7 +397,12 @@ async def stream_chat(question: str, code: str | None = None, page: str | None =
     messages = history + [{"role": "user", "content": user_content}]
 
     backend = settings.ai_backend
-    upstream = _stream_anthropic(system, messages) if backend == "anthropic" else _stream_openai(system, messages)
+    if backend == "anthropic":
+        upstream = _stream_anthropic(system, messages)
+    else:
+        model = await _pick_model(question, history)
+        logger.info("멘토 라우팅: %s ← %.40s", model, question)
+        upstream = _stream_openai(system, messages, model)
 
     answer_parts: list[str] = []
     try:
