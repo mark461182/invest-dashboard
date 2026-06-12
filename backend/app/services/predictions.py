@@ -4,7 +4,8 @@
 - 자동 평가: 종목 예측은 due_date 도래 시 가격 비교 (매일 16:00 잡)
   up: +1% 이상 적중 / -1% 이하 실패 / 그 사이 unclear
   neutral: ±3% 이내 적중
-- 경제/매크로 예측(코드 없음)은 자동 판정 불가 → /profile에서 수동 판정
+- 경제/매크로 예측(코드 없음)은 만기 시 LLM이 시장 데이터·속보를 근거로 자동 판정,
+  근거 부족하면 unclear로 남겨 /profile에서 수동 판정 가능
 """
 
 import logging
@@ -133,6 +134,17 @@ def list_predictions(limit: int = 50) -> dict:
             "hit_rate": round(correct / len(evaluated) * 100, 1) if evaluated else None,
         },
     }
+
+
+def delete_prediction(pred_id: int) -> bool:
+    with SessionLocal() as db:
+        p = db.get(Prediction, pred_id)
+        if p is None:
+            return False
+        db.delete(p)
+        db.commit()
+    logger.info("예측 삭제 #%d", pred_id)
+    return True
 
 
 def set_status(pred_id: int, status: str, note: str = "") -> dict | None:

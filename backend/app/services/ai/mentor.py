@@ -40,8 +40,13 @@ SYSTEM_PROMPT = """너는 개인 투자 대시보드에 내장된 한국어 금�
    memo에는 사용자의 원래 요청을 한 줄로 담아라.
 9. 예측 기록: 사용자가 시장/종목의 방향 전망을 말하면("오를 것 같다", "하락 예상" 등) record_prediction으로
    기록할지 한 줄로 제안하고, "기록해줘"라고 하면 즉시 기록하라. 기록 시 기준가·만기일을 복창한다.
-   종목 예측은 만기일에 자동 판정되고, 매크로 예측은 '내 프로필'에서 수동 판정한다고 알려줘라.
-   이 기록은 확증편향을 막는 사후평가 데이터다 — 적중률을 물으면 list_predictions로 답하라."""
+   종목 예측은 만기일에 가격으로, 매크로 예측은 AI가 시장 데이터·속보를 근거로 자동 판정된다
+   (근거 부족하면 '애매'로 남고 '내 프로필'에서 수동 판정 가능). 잘못 기록된 예측은 delete_prediction으로 지워라.
+   이 기록은 확증편향을 막는 사후평가 데이터다 — 적중률을 물으면 list_predictions로 답하라.
+10. 웹 검색: 대시보드 데이터에 없는 최신 정보(지표 발표 결과, 금리 결정, 정책, 해외 동향, 기업 이슈)가
+   판단에 필요하면 web_search 도구로 직접 검색하라. 경제 토론에서 의견을 낼 때 최신 근거가 필요하면
+   묻지 말고 능동적으로 검색하고, 필요하면 여러 번 검색해 교차 확인하라.
+   검색 결과를 인용할 땐 출처 매체와 날짜를 붙이고, 대시보드 수치와는 다른 외부 정보임을 구분해 말하라."""
 
 
 def _load_profile_block() -> str:
@@ -205,6 +210,39 @@ ALERT_TOOLS = [
             "parameters": {"type": "object", "properties": {}},
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_prediction",
+            "description": "예측 기록 삭제. 사용자가 잘못 기록됐다거나 지워달라고 할 때 사용.",
+            "parameters": {
+                "type": "object",
+                "properties": {"prediction_id": {"type": "integer"}},
+                "required": ["prediction_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "web_search",
+            "description": (
+                "웹에서 최신 정보 검색. 대시보드 데이터에 없는 정보 — 경제 지표 발표 결과, 중앙은행 결정, "
+                "정책·규제 뉴스, 해외 시장 동향, 기업 이슈 — 가 필요할 때 사용. "
+                "한 답변 안에서 여러 번 검색해 교차 확인할 수 있다."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "구체적인 검색 질의 (예: '미국 5월 CPI 발표 결과', '한국은행 6월 금통위 기준금리 결정')",
+                    }
+                },
+                "required": ["query"],
+            },
+        },
+    },
 ]
 
 
@@ -239,17 +277,26 @@ async def _exec_tool(name: str, args: dict) -> str:
         from .. import predictions as pred_svc
 
         result = await asyncio.to_thread(pred_svc.list_predictions)
+    elif name == "delete_prediction":
+        from .. import predictions as pred_svc
+
+        ok = await asyncio.to_thread(pred_svc.delete_prediction, int(args.get("prediction_id", 0)))
+        result = {"deleted": ok}
+    elif name == "web_search":
+        from .websearch import web_search
+
+        result = await web_search(args.get("query", ""))
     else:
         result = {"error": f"알 수 없는 도구: {name}"}
     return json.dumps(result, ensure_ascii=False, default=str)
 
 
 async def _stream_openai(system: str, messages: list[dict]) -> AsyncIterator[str]:
-    """OpenAI 스트리밍 + 도구 호출 루프 (최대 3라운드)."""
+    """OpenAI 스트리밍 + 도구 호출 루프 (최대 5라운드 — 웹 검색 여러 번 + 알림/예측 조작 여유)."""
     client = _get_openai()
     convo: list[dict] = [{"role": "system", "content": system}, *messages]
 
-    for _round in range(4):
+    for _round in range(6):
         stream = await client.chat.completions.create(
             model=settings.openai_model,
             stream=True,

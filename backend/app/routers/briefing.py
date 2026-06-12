@@ -56,3 +56,11 @@ async def update_prediction(pred_id: int, body: PredictionStatus):
     if result is None:
         raise HTTPException(status_code=404, detail="예측이 없거나 status가 잘못됨")
     return result
+
+
+@router.delete("/predictions/{pred_id}")
+async def delete_prediction(pred_id: int):
+    ok = await asyncio.to_thread(pred_svc.delete_prediction, pred_id)
+    if not ok:
+        raise HTTPException(status_code=404, detail="예측 없음")
+    return {"deleted": True}

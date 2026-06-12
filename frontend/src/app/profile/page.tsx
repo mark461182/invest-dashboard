@@ -1,6 +1,6 @@
 "use client";
 
-import { RefreshCw } from "lucide-react";
+import { RefreshCw, X } from "lucide-react";
 import { useState } from "react";
 
 import { EmptyState } from "@/components/common/EmptyState";
@@ -42,6 +42,15 @@ export default function ProfilePage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ status, note: "수동 판정" }),
       });
+      refetchPreds();
+    } catch {
+      /* 폴링 동기화 */
+    }
+  };
+
+  const deletePrediction = async (id: number) => {
+    try {
+      await fetch(`${aiHttpBase()}/api/predictions/${id}`, { method: "DELETE" });
       refetchPreds();
     } catch {
       /* 폴링 동기화 */
@@ -214,6 +223,14 @@ export default function ProfilePage() {
                         {p.direction_ko} 예측
                       </span>
                       <span className="tnum ml-auto text-[10px] text-muted">만기 {p.due_date}</span>
+                      <button
+                        type="button"
+                        onClick={() => void deletePrediction(p.id)}
+                        title="예측 삭제"
+                        className="shrink-0 rounded p-0.5 text-muted/60 hover:bg-card-hover hover:text-fg"
+                      >
+                        <X size={13} />
+                      </button>
                     </div>
                     <p className="mt-1 text-xs text-muted">{p.statement}</p>
                     {p.eval_note ? <p className="tnum mt-1 text-[11px] text-muted/80">{p.eval_note}</p> : null}
