@@ -244,7 +244,7 @@ export interface FxResponse {
   date: string;
 }
 
-/* ---- 속보 (텔레그램 등 — 항상 미검증 등급) ---- */
+/* ---- 속보 (텔레그램 등 — 뉴스 보도 전재) ---- */
 
 export interface FlashItem {
   id: number;

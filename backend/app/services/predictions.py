@@ -183,7 +183,7 @@ def _macro_context(p: Prediction) -> str:
             if len(rows) >= 2 and rows[0][1]:
                 chg = (rows[-1][1] / rows[0][1] - 1) * 100
                 lines.append(f"{name}: {rows[0][1]:,.1f} → {rows[-1][1]:,.1f} ({chg:+.1f}%)")
-        # 주제 키워드가 포함된 속보 (미검증 라벨)
+        # 주제 키워드가 포함된 속보 (뉴스 보도 전재)
         keywords = [w for w in p.subject.split() if len(w) >= 2][:3]
         if keywords:
             flashes = (
@@ -198,7 +198,7 @@ def _macro_context(p: Prediction) -> str:
             )
             hits = [f for f in flashes if any(k in f.text for k in keywords)][:8]
             for f in hits:
-                lines.append(f"속보(미검증) {f.ts.strftime('%m-%d')}: {f.summary or f.text[:60]}")
+                lines.append(f"속보 {f.ts.strftime('%m-%d')}: {f.summary or f.text[:60]}")
     return "\n".join(lines) if lines else "(참고 데이터 없음)"
 
 

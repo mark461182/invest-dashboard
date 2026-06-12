@@ -112,7 +112,7 @@ export function BriefingModal() {
 
           {briefing.flashes.length > 0 && (
             <section>
-              <h3 className="mb-1.5 text-xs font-semibold text-muted">중요 속보 (미검증)</h3>
+              <h3 className="mb-1.5 text-xs font-semibold text-muted">중요 속보</h3>
               <ul className="space-y-1">
                 {briefing.flashes.map((f, i) => (
                   <li key={i} className="text-xs">

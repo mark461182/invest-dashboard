@@ -152,7 +152,7 @@ def _stock_block(db, code: str) -> list[str]:
 
 
 def _flash_lines(db, code: str | None) -> list[str]:
-    """텔레그램 속보 — 종목 페이지면 해당 종목 관련(72h), 아니면 중요 속보(24h). 항상 미검증 라벨."""
+    """텔레그램 속보 — 종목 페이지면 해당 종목 관련(72h), 아니면 중요 속보(24h). 뉴스 보도 전재."""
     hours = 72 if code else 24
     cutoff = datetime.utcnow() - timedelta(hours=hours)
     rows = (
@@ -178,7 +178,7 @@ def _flash_lines(db, code: str | None) -> list[str]:
             continue
         body = r.summary or r.text[:60]
         tag = f"/{r.sentiment}" if r.sentiment and r.sentiment != "중립" else ""
-        lines.append(f"[텔레그램 속보(미검증){tag}] {r.ts.strftime('%m-%d %H:%M')} {body} ({r.channel})")
+        lines.append(f"[텔레그램 속보{tag}] {r.ts.strftime('%m-%d %H:%M')} {body} ({r.channel})")
         if len(lines) >= 3:
             break
     return lines

@@ -15,7 +15,7 @@ function tsLabel(ts: string): string {
   return `${ts.slice(5, 10).replace("-", ".")} ${ts.slice(11, 16)}`;
 }
 
-/** 텔레그램 속보 피드 — 출처 미검증 전제, 워치리스트 매핑·악재/호재 태깅 */
+/** 텔레그램 속보 피드 — 뉴스 보도 전재, 워치리스트 매핑·악재/호재 태깅 */
 export function FlashFeed() {
   const { data, loading } = useApi<FlashItem[]>("/api/events/flashes?limit=25", {
     refreshMs: 30_000,
@@ -25,7 +25,7 @@ export function FlashFeed() {
     <Card>
       <CardHeader>
         <CardTitle>속보</CardTitle>
-        <Badge variant="outline">텔레그램 · 미검증</Badge>
+        <Badge variant="outline">텔레그램</Badge>
       </CardHeader>
       <CardContent>
         {loading && !data ? (

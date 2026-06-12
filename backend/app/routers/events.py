@@ -65,7 +65,7 @@ async def events_news(limit: int = 30):
 
 @router.get("/flashes")
 def events_flashes(limit: int = 30, min_importance: float = 0.0, db: Session = Depends(get_db)):
-    """텔레그램 등 속보 피드 (항상 미검증 등급)."""
+    """텔레그램 등 속보 피드 (뉴스 보도 전재)."""
     limit = max(1, min(limit, 200))
     rows = (
         db.execute(

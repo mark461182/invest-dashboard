@@ -147,7 +147,7 @@ class Alert(Base):
 
 
 class NewsFlash(Base):
-    """속보 (텔레그램 등 소스 어댑터 공통). 등급은 항상 '미검증' 취급."""
+    """속보 (텔레그램 등 소스 어댑터 공통). 뉴스 보도 전재 — 공시성 확정은 DART 우선."""
 
     __tablename__ = "news_flashes"
     __table_args__ = (UniqueConstraint("source", "channel", "msg_id", name="uq_flash_src_ch_msg"),)
