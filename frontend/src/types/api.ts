@@ -259,6 +259,43 @@ export interface FlashItem {
   screened: boolean;
 }
 
+/* ---- 부재중 브리핑 ---- */
+
+export interface Briefing {
+  last_seen: string;
+  gap_hours: number;
+  item_count: number;
+  bad_disclosures: { rcept_dt: string; corp_name: string; code: string | null; title: string; tags: string[] }[];
+  flashes: { ts: string; summary: string; sentiment: string | null; codes: string[]; channel: string }[];
+  triggered_alerts: { rule_text: string; name: string; code: string | null; memo: string; triggered_at: string }[];
+  evaluated_predictions: { subject: string; direction: string; status: string; eval_note: string | null }[];
+  price_moves: { code: string; name: string; change_pct: number; from_close: number; to_close: number }[];
+  summary: string | null;
+}
+
+/* ---- 예측 기록 ---- */
+
+export interface PredictionItem {
+  id: number;
+  code: string | null;
+  subject: string;
+  statement: string;
+  direction: "up" | "down" | "neutral";
+  direction_ko: string;
+  basis_price: number | null;
+  horizon_days: number;
+  due_date: string;
+  status: "pending" | "correct" | "wrong" | "unclear";
+  eval_note: string | null;
+  evaluated_at: string | null;
+  created_at: string;
+}
+
+export interface PredictionsResponse {
+  items: PredictionItem[];
+  stats: { total: number; pending: number; correct: number; wrong: number; hit_rate: number | null };
+}
+
 /* ---- 알림 ---- */
 
 export interface AlertItem {

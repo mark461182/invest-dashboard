@@ -37,7 +37,11 @@ SYSTEM_PROMPT = """너는 개인 투자 대시보드에 내장된 한국어 금�
    rule 매핑: 특정 가격 도달=price_above/price_below(threshold=가격), 등락률=change_pct_above/change_pct_below(threshold=%),
    전고점 대비 낙폭=drawdown_below(threshold=음수 %, 예: -15), 악재 공시=bad_disclosure(threshold 없음, 종목 없으면 워치리스트 전체).
    등록 후 조건을 한국어로 복창하고, 알림은 대시보드 토스트 + 텔레그램 '나에게 보내기'로 온다고 알려줘라.
-   memo에는 사용자의 원래 요청을 한 줄로 담아라."""
+   memo에는 사용자의 원래 요청을 한 줄로 담아라.
+9. 예측 기록: 사용자가 시장/종목의 방향 전망을 말하면("오를 것 같다", "하락 예상" 등) record_prediction으로
+   기록할지 한 줄로 제안하고, "기록해줘"라고 하면 즉시 기록하라. 기록 시 기준가·만기일을 복창한다.
+   종목 예측은 만기일에 자동 판정되고, 매크로 예측은 '내 프로필'에서 수동 판정한다고 알려줘라.
+   이 기록은 확증편향을 막는 사후평가 데이터다 — 적중률을 물으면 list_predictions로 답하라."""
 
 
 def _load_profile_block() -> str:
@@ -173,6 +177,34 @@ ALERT_TOOLS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "record_prediction",
+            "description": "사용자의 시장/종목 예측을 기록. 종목 예측은 만기일에 가격으로 자동 판정, 매크로 예측은 수동 판정. 사후평가(적중률) 추적용.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "subject_or_code": {
+                        "type": "string",
+                        "description": "종목 코드/이름(삼성전자) 또는 매크로 주제(미국 금리, 환율 등)",
+                    },
+                    "direction": {"type": "string", "enum": ["up", "down", "neutral"]},
+                    "statement": {"type": "string", "description": "사용자 예측 원문 한 줄"},
+                    "horizon_days": {"type": "integer", "description": "예측 기간(일). 기본 30"},
+                },
+                "required": ["subject_or_code", "direction", "statement"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_predictions",
+            "description": "기록된 예측 목록과 적중률 조회",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
 ]
 
 
@@ -193,6 +225,20 @@ async def _exec_tool(name: str, args: dict) -> str:
     elif name == "delete_alert":
         ok = await asyncio.to_thread(engine.delete_alert, int(args.get("alert_id", 0)))
         result = {"deleted": ok}
+    elif name == "record_prediction":
+        from .. import predictions as pred_svc
+
+        result = await asyncio.to_thread(
+            pred_svc.record_prediction,
+            args.get("subject_or_code", ""),
+            args.get("direction", ""),
+            args.get("statement", ""),
+            int(args.get("horizon_days", 30)),
+        )
+    elif name == "list_predictions":
+        from .. import predictions as pred_svc
+
+        result = await asyncio.to_thread(pred_svc.list_predictions)
     else:
         result = {"error": f"알 수 없는 도구: {name}"}
     return json.dumps(result, ensure_ascii=False, default=str)

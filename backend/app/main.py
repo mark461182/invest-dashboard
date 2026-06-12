@@ -122,7 +122,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-from .routers import ai, alerts, events, market, portfolio, realtime, stocks  # noqa: E402
+from .routers import ai, alerts, briefing, events, market, portfolio, realtime, stocks  # noqa: E402
 
 app.include_router(stocks.router, prefix="/api")
 app.include_router(market.router, prefix="/api")
@@ -130,6 +130,7 @@ app.include_router(events.router, prefix="/api")
 app.include_router(portfolio.router, prefix="/api")
 app.include_router(ai.router, prefix="/api")
 app.include_router(alerts.router, prefix="/api")
+app.include_router(briefing.router, prefix="/api")
 app.include_router(realtime.router)
 
 

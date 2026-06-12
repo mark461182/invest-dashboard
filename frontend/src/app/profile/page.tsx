@@ -12,7 +12,14 @@ import { aiHttpBase } from "@/lib/ai";
 import { fmtDateTime } from "@/lib/format";
 import { useApi } from "@/lib/hooks";
 import { cn } from "@/lib/utils";
-import type { AiHistoryItem, AiProfile } from "@/types/api";
+import type { AiHistoryItem, AiProfile, PredictionsResponse } from "@/types/api";
+
+const PRED_STATUS: Record<string, { label: string; variant: "red" | "blue" | "outline" | "default" }> = {
+  correct: { label: "적중", variant: "red" },
+  wrong: { label: "빗나감", variant: "blue" },
+  unclear: { label: "애매", variant: "outline" },
+  pending: { label: "대기", variant: "default" },
+};
 
 const LEVEL_ORDER = ["입문", "감잡음", "이해", "설명가능"];
 
@@ -26,6 +33,20 @@ function levelBadgeVariant(level: string): "default" | "red" | "blue" | "outline
 export default function ProfilePage() {
   const { data: profile, loading, refetch } = useApi<AiProfile>("/api/ai/profile");
   const { data: history } = useApi<AiHistoryItem[]>("/api/ai/history?limit=10");
+  const { data: preds, refetch: refetchPreds } = useApi<PredictionsResponse>("/api/predictions");
+
+  const judgePrediction = async (id: number, status: "correct" | "wrong") => {
+    try {
+      await fetch(`${aiHttpBase()}/api/predictions/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ status, note: "수동 판정" }),
+      });
+      refetchPreds();
+    } catch {
+      /* 폴링 동기화 */
+    }
+  };
   const [refreshing, setRefreshing] = useState(false);
   const [refreshMsg, setRefreshMsg] = useState<string | null>(null);
 
@@ -155,6 +176,69 @@ export default function ProfilePage() {
                   </div>
                 ))}
             </div>
+          )}
+        </CardContent>
+      </Card>
+
+      {/* 예측 기록 — 판단→결과→사후평가 */}
+      <Card>
+        <CardHeader>
+          <CardTitle>예측 기록</CardTitle>
+          {preds?.stats.hit_rate != null ? (
+            <span className="tnum text-xs font-bold text-fg">
+              적중률 {preds.stats.hit_rate}%{" "}
+              <span className="font-normal text-muted">
+                ({preds.stats.correct}승 {preds.stats.wrong}패 · 대기 {preds.stats.pending})
+              </span>
+            </span>
+          ) : (
+            <span className="text-[10px] text-muted">종목 예측은 만기일 자동 판정</span>
+          )}
+        </CardHeader>
+        <CardContent>
+          {!preds || preds.items.length === 0 ? (
+            <EmptyState
+              title="아직 예측 기록 없음"
+              hint='멘토에게 "삼성전자 한 달 안에 오를 것 같아, 기록해줘"라고 말해보세요'
+            />
+          ) : (
+            <ul className="space-y-2">
+              {preds.items.map((p) => {
+                const st = PRED_STATUS[p.status] ?? PRED_STATUS.pending;
+                return (
+                  <li key={p.id} className="rounded-lg border border-border p-3">
+                    <div className="flex items-center gap-2">
+                      <Badge variant={st.variant}>{st.label}</Badge>
+                      <span className="text-sm font-medium">{p.subject}</span>
+                      <span className={cn("text-xs", p.direction === "up" ? "text-up" : p.direction === "down" ? "text-down" : "text-muted")}>
+                        {p.direction_ko} 예측
+                      </span>
+                      <span className="tnum ml-auto text-[10px] text-muted">만기 {p.due_date}</span>
+                    </div>
+                    <p className="mt-1 text-xs text-muted">{p.statement}</p>
+                    {p.eval_note ? <p className="tnum mt-1 text-[11px] text-muted/80">{p.eval_note}</p> : null}
+                    {p.status === "pending" && p.code == null ? (
+                      <div className="mt-2 flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void judgePrediction(p.id, "correct")}
+                          className="rounded-md bg-up/15 px-2 py-1 text-[11px] font-medium text-up hover:bg-up/25"
+                        >
+                          맞았어
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void judgePrediction(p.id, "wrong")}
+                          className="rounded-md bg-down/15 px-2 py-1 text-[11px] font-medium text-down hover:bg-down/25"
+                        >
+                          틀렸어
+                        </button>
+                      </div>
+                    ) : null}
+                  </li>
+                );
+              })}
+            </ul>
           )}
         </CardContent>
       </Card>

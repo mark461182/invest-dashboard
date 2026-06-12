@@ -100,6 +100,35 @@ class WatchlistItem(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
 
 
+class DashboardState(Base):
+    """대시보드 전역 상태 KV (마지막 접속 시각 등)."""
+
+    __tablename__ = "dashboard_state"
+
+    key: Mapped[str] = mapped_column(String(50), primary_key=True)
+    value: Mapped[str] = mapped_column(Text)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
+class Prediction(Base):
+    """사용자의 시장/종목 예측 기록 — 사후평가로 적중 여부 추적 (확증편향 방지 루프)."""
+
+    __tablename__ = "predictions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    code: Mapped[str | None] = mapped_column(String(20), index=True, nullable=True)  # 종목 예측이면 코드
+    subject: Mapped[str] = mapped_column(String(100))  # "삼성전자" 또는 "미국 금리" 등
+    statement: Mapped[str] = mapped_column(Text)  # 예측 원문
+    direction: Mapped[str] = mapped_column(String(10))  # up | down | neutral
+    basis_price: Mapped[float | None] = mapped_column(Float, nullable=True)  # 기록 시점 가격
+    horizon_days: Mapped[int] = mapped_column(Integer, default=30)
+    due_date: Mapped[date] = mapped_column(Date, index=True)
+    status: Mapped[str] = mapped_column(String(10), default="pending", index=True)  # pending|correct|wrong|unclear
+    eval_note: Mapped[str | None] = mapped_column(Text, nullable=True)
+    evaluated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+
+
 class Alert(Base):
     """가격/조건 알림 — AI 멘토 도구 또는 API로 생성, 충족 시 토스트+텔레그램."""
 

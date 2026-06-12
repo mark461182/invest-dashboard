@@ -81,6 +81,12 @@ def start_scheduler() -> None:
         CronTrigger(minute="*/10"),
         id="alerts_periodic",
     )
+    # 예측 자동 판정 — 일봉 수집(15:45) 직후
+    sched.add_job(
+        _safe("app.services.predictions.evaluate_due_predictions"),
+        CronTrigger(day_of_week="mon-fri", hour=16, minute=0),
+        id="predictions_eval",
+    )
 
     sched.start()
     _scheduler = sched
