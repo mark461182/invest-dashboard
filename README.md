@@ -1,66 +1,208 @@
-# 개인 투자 대시보드
+# Personal Investing Dashboard
 
-한국(KOSPI/KOSDAQ) + 미국 주식. **펀더멘탈 장기투자 + 이벤트 드리븐(조정 후 회복) 스윙** 두 스타일을 모두 지원하는 1인용 대시보드.
+A single-user investing cockpit for **KOSPI/KOSDAQ + US equities**, built to support two
+very different styles in one screen: **fundamental long-term investing** and
+**event-driven (post-drawdown recovery) swing trading**. It fuses real-time quotes,
+fundamentals, disclosures, an event calendar, and an AI finance mentor that grounds every
+answer in live dashboard data.
+
+> Personal project — designed and built end to end (FastAPI backend + Next.js frontend +
+> data pipeline + an AI mentor with its own learning loop). Korean-market domain (KRX/DART/
+> Toss), so the UI and code comments are in Korean.
+
+![Market dashboard](docs/assets/market.png)
+
+---
+
+## Highlights at a glance
+
+| | |
+|---|---|
+| **Real-time** | KIS websocket trades & order book relayed to the browser over a single WS, with a priority-based 41-slot subscription manager |
+| **Fundamentals** | PER/PBR bands (pykrx), quarterly financials (DART, with correct 3-month vs cumulative semantics), 5-year drawdown/recovery events |
+| **Events** | DART disclosures with bad-news tagging, earnings & macro calendar in KST, D-day chips |
+| **AI mentor** | Grounded chat (live data injected as context), cost-optimized model routing, web search, a nightly conversation→profile learning loop, and a self-evaluating prediction journal |
+| **Alerts** | Natural-language alert creation ("tell me if Samsung tops 310k") → fires to a browser toast + Telegram |
+| **Resilience** | Every external API key is optional; the app boots and serves with zero keys configured |
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/assets/stock-detail.png" alt="Stock detail with candle chart, MA/Bollinger overlays, order book"></td>
+    <td width="50%"><img src="docs/assets/ai-mentor.png" alt="AI finance mentor chat and learner profile"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/assets/fear-gauge.png" alt="Fear gauge and volatility"></td>
+    <td width="50%"><img src="docs/assets/drawdown.png" alt="Drawdown / recovery event table"></td>
+  </tr>
+</table>
+
+---
+
+## Architecture
 
 ```
-[KIS 웹소켓] ─실시간 체결/호가─> [FastAPI :8000] ─WS 릴레이─> [Next.js :3000]
-[토스증권 Open API (REST)] ─잔고 폴링─┤
-[FDR / pykrx / OpenDART / Finnhub] ─배치 수집─> [SQLite]
+                          ┌────────────────────────────────────────┐
+  KIS websocket ──trades/quotes──▶│                            │
+  Finnhub ───────US realtime──────▶│   FastAPI  (:8000)         │──WS relay──▶  Next.js (:3000)
+                          │   • asyncio lifespan       │              App Router + TS
+  FDR / pykrx / OpenDART ─batch───▶│   • APScheduler cron jobs  │              lightweight-charts
+  Finnhub / Telegram ────ingest───▶│   • WS hub & subscription  │              zustand · Tailwind
+                          │     manager                │
+  OpenAI / Anthropic ◀──mentor────▶│   • AI mentor + tools      │
+                          └───────────────┬────────────┘
+                                          │
+                                   SQLite (WAL, Postgres-ready via DATABASE_URL)
 ```
 
-## 빠른 시작
+The backend is the single source of truth: it owns every external credential (none ever
+reach the browser), runs the scheduled collectors, bridges realtime upstreams to frontend
+websocket clients, and hosts the AI mentor. The frontend is a thin, fast rendering layer.
+
+---
+
+## Engineering highlights
+
+The parts I'd actually want to talk through in an interview:
+
+**Real-time subscription manager (KIS).** KIS caps concurrent websocket registrations, so
+a pure function plans the ≤41 active slots by priority — *open stock detail > watchlist >
+holdings* — and auto-releases on navigation. A market-hours gate loop reconnects exactly
+when the market opens (and stays disconnected off-hours instead of hammering a closed
+socket). The dashboard runs **read-only alongside a separate live trading bot** that shares
+the same KIS credentials, made safe by KIS's same-token-return policy plus a file-cached
+token so the two processes never fight over auth.
+
+**Graceful degradation as a design rule.** Every integration (KIS, Toss, DART, Finnhub,
+KRX, OpenAI/Anthropic, Telegram) is independently optional. Missing a key disables exactly
+one feature and nothing else; the app boots and serves real data with *zero* keys via free
+sources (FinanceDataReader / yfinance). Each collector falls back to its DB cache on a
+scrape failure.
+
+**Cost-optimized AI mentor.** A lightweight classifier routes each question: concept/lookup
+questions go to a cheap screening model, analysis/discussion/tool-use questions go to the
+flagship — roughly a 1/20 cost cut on the easy majority while keeping depth where it
+matters. Reasoning effort is tuned down for mentoring. When function-calling and
+`reasoning_effort` turned out to be mutually exclusive on the chat-completions path, the
+streaming loop was migrated to the **Responses API** (output items, including reasoning,
+re-fed across tool rounds). A `web_search` tool lets the model fetch live macro/policy data
+it lacks; the prompt makes it prefer already-ingested local news/disclosures first to avoid
+paying for redundant searches.
+
+**A learning loop, not just a chatbot.** Every Q&A is logged; a nightly synthesis job
+distills it into a **knowledge profile** (per-concept understanding level) and observed
+traits (gated at ≥3 pieces of evidence to resist confirmation bias), which are injected into
+future prompts so the mentor adapts to what the user already knows. A **prediction journal**
+records market/stock calls and auto-evaluates them at maturity — stock calls by price bands,
+macro calls by an LLM judge over the period's index/FX/VIX moves and matched news (it must
+answer "unclear" when evidence is thin rather than forcing a verdict).
+
+**DART quarterly-financials semantics.** Korean filings report `thstrm_amount` as a 3-month
+figure and `thstrm_add_amount` as cumulative; Q4 has to be derived as `annual − Q3
+cumulative`. Getting this wrong silently inflates revenue ~4×. The collector encodes the
+correct rule and is validated against annual totals.
+
+**Bidirectional Telegram over one client.** A Telethon user session both ingests
+breaking-news channels (LLM-screened for ticker mapping, sentiment, importance) *and* serves
+the mentor as a chat surface — ask from your phone, get a grounded answer back. Loop
+prevention uses a marker + own-message-ID double filter so the bot never answers its own
+sends. An optional dedicated BotFather bot upgrades this to a real left/right-bubble chat UI
+with streaming edits.
+
+**Event-driven drawdown detection.** Beyond price charts, the backend computes
+−10%-correction events and time-to-recovery over 5 years of daily data — the signal the
+event-driven swing style actually trades on, which no off-the-shelf tool surfaces for Korean
+names.
+
+---
+
+## Tech stack
+
+**Backend** — Python · FastAPI · SQLAlchemy 2.0 (typed `Mapped`) · SQLite (WAL,
+Postgres-ready) · APScheduler · asyncio · Telethon · OpenAI/Anthropic SDKs ·
+FinanceDataReader / pykrx / OpenDartReader / Finnhub
+
+**Frontend** — Next.js 14 (App Router) · TypeScript · Tailwind CSS · lightweight-charts 4 ·
+Recharts · zustand (+persist) · dnd-kit
+
+**Testing** — pytest (subscription planner, KIS auth, drawdown math, market-hours gate,
+Telegram loop filter, flash screening)
+
+---
+
+## Project structure
+
+```
+backend/app/
+  routers/         REST + WS endpoints (stocks, market, events, ai, alerts, briefing, portfolio, realtime)
+  services/
+    kis/           token/approval auto-refresh, REST (rate-limit + backoff), websocket, 41-slot manager
+    collectors/    FDR / pykrx / OpenDART / Finnhub batch jobs
+    flash/         Telegram ingestion + LLM screening
+    ai/            mentor (routing, tools, streaming), context builder, web search, telegram chat/bot
+    alerts/        rule engine + delivery
+    hub.py         frontend WS clients ↔ realtime upstreams bridge
+  scheduler.py     APScheduler cron registry
+frontend/src/
+  app/             / (market), /stock/[code], /portfolio, /profile
+  components/      charts, cards, calendar, chat dock, briefing modal
+  stores/          zustand (layout, chat, alerts)
+docs/              SPEC.md, CONTRACT.md
+```
+
+---
+
+## Running locally
 
 ```bash
-# 1) 백엔드
+# backend
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
 .venv/bin/uvicorn app.main:app --port 8000
 
-# 2) 프론트 (새 터미널)
+# frontend (separate terminal)
 cd frontend
 npm install
-npm run dev          # http://localhost:3000
+npm run dev            # http://localhost:3000
 
-# 또는 한 번에
+# or both at once
 ./scripts/dev.sh
 ```
 
-첫 부팅 시 백그라운드로 KRX 전종목 + 기본 워치리스트 5년 일봉/펀더멘탈을 시드한다(수 분 소요, 서버는 즉시 응답).
+On first boot the backend seeds KRX listings + a default watchlist (5y daily prices &
+fundamentals) in the background — a few minutes, while the server responds immediately.
 
-## API 키 (전부 선택 — 없어도 부팅·기본 기능 동작)
+### API keys (all optional)
 
-`.env.example`을 레포 루트에 `.env`로 복사 후 채운다.
+Copy `.env.example` to `.env` and fill what you have. Nothing is required to boot.
 
-| 키 | 켜지는 기능 | 없을 때 |
+| Key | Unlocks | Without it |
 |---|---|---|
-| (없음) | 한국/미국 일봉, drawdown, 분기재무(yfinance), 워치리스트 | 전부 동작 (FDR/yfinance 무료) |
-| `KRX_ID/PW` | 일별 PER/PBR 밴드 차트 (pykrx) | 밴드 차트만 비활성 — data.krx.co.kr 무료 가입 |
-| `DART_API_KEY` | 공시 피드 + 악재 태깅, DART 분기 재무 | 공시 빈 패널, 분기 재무는 yfinance 폴백 |
-| `FINNHUB_API_KEY` | 어닝/매크로 캘린더, 미국 뉴스, 미국 실시간 시세 | 해당 패널 빈 상태 |
-| `KIS_APP_KEY/SECRET` | 한국 실시간 체결·호가(웹소켓), 분봉, KIS 잔고 | 종가 기준 표시, 분봉 비활성 |
-| `TOSS_CLIENT_ID/SECRET` | 토스증권 잔고 (1순위) | KIS 잔고 폴백 → 둘 다 없으면 빈 포트폴리오 |
+| *(none)* | KR/US daily prices, drawdown, quarterly financials (yfinance), watchlist | everything works (free sources) |
+| `KRX_ID/PW` | daily PER/PBR band charts (pykrx) | bands disabled only — free signup at data.krx.co.kr |
+| `DART_API_KEY` | disclosures + bad-news tagging, DART quarterly financials | empty disclosure panel; financials fall back to yfinance |
+| `FINNHUB_API_KEY` | earnings/macro calendar, US news, US realtime | those panels empty |
+| `KIS_APP_KEY/SECRET` | KR realtime trades/quotes (websocket), minute bars, KIS balance | close-price display; minute bars off |
+| `TOSS_CLIENT_ID/SECRET` | Toss Securities balance (primary) | KIS balance fallback → else empty portfolio |
+| `OPENAI_API_KEY` *or* `ANTHROPIC_API_KEY` | AI mentor chat, profile synthesis, prediction judging | mentor/profile off; everything else works |
+| `TELEGRAM_API_ID/HASH/CHANNELS` | breaking-news flash feed + mentor-over-Telegram | flash panel empty |
 
-`KIS_ENV=paper|real` 로 모의/실전 도메인 전환.
+`KIS_ENV=paper|real` switches the KIS domain.
 
-## 구조
-
-- `backend/app/routers/` — stocks(검색/시세/펀더멘탈/drawdown), market(지수/변동성/워치리스트), events(캘린더/공시/뉴스), portfolio(잔고), realtime(WS 릴레이)
-- `backend/app/services/collectors/` — FDR/pykrx/OpenDART/Finnhub 배치 수집 (APScheduler, `scheduler.py`)
-- `backend/app/services/kis/` — 토큰/approval 자동갱신, REST(rate limit+백오프), 웹소켓, **41슬롯 구독 매니저**
-- `backend/app/services/hub.py` — 프론트 WS 클라이언트 ↔ KIS/Finnhub 업스트림 브리지
-- `frontend/src/app/` — `/`(마켓), `/stock/[code]`(종목 상세), `/portfolio`
-- 색상 컨벤션: **상승=빨강(#f04452), 하락=파랑(#3182f6)** (한국식, lightweight-charts 기본값 override)
-
-## 테스트
+### Tests
 
 ```bash
-cd backend && .venv/bin/python -m pytest   # 구독 매니저 / KIS 토큰 / drawdown / 장시간
+cd backend && .venv/bin/python -m pytest
 ```
 
-## 메모
+---
 
-- 실시간 등록 우선순위: 종목 상세 > 워치리스트 > 보유종목. 화면 이탈 시 자동 해제.
-- pykrx/FDR은 스크래핑 기반 — 실패 시 DB 캐시로 표시(graceful degradation).
-- 토스 Open API는 공식 스펙 기준으로 연동: `POST /oauth2/token` → `GET /api/v1/holdings` (X-Tossinvest-Account). `TOSS_ACCOUNT_SEQ` 비우면 `GET /api/v1/accounts`에서 자동 선택. 실패 시 자동으로 KIS 폴백. 시세/주문 API(`/api/v1/prices`, `/api/v1/orders` 등)도 스펙에 있어 추후 확장 가능.
-- DB는 SQLite(기본). `DATABASE_URL`로 PostgreSQL 전환 가능(SQLAlchemy 2.0).
+## Notes
+
+- Color convention is Korean: **up = red (#f04452), down = blue (#3182f6)**, overriding the
+  lightweight-charts defaults.
+- Realtime registration priority: stock detail > watchlist > holdings; auto-released on
+  navigation away.
+- SQLite by default; set `DATABASE_URL` to move to PostgreSQL (SQLAlchemy 2.0).
+- This is a personal tool shared for portfolio/interview purposes. It is **not** licensed for
+  reuse or redistribution, and is provided as-is with no warranty.
