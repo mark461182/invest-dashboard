@@ -106,11 +106,11 @@ export function TopBar() {
   const { data: status } = useApi<MarketStatus>("/api/market/status", { refreshMs: 60_000 });
 
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between gap-3 border-b border-border px-5">
-      <SearchBox />
+    <header className="flex h-14 shrink-0 items-center justify-between gap-2 border-b border-border px-3 md:gap-3 md:px-5">
+      <SearchBox className="min-w-0 flex-1 md:flex-none" />
       <div className="flex min-w-0 items-center gap-3">
         <DdayChips />
-        <div className="flex shrink-0 items-center gap-3 text-xs text-muted">
+        <div className="flex shrink-0 items-center gap-2 text-[11px] text-muted md:gap-3 md:text-xs">
           <span>
             KRX{" "}
             <span className={status?.krx_open ? "text-up" : "text-muted"}>

@@ -74,7 +74,7 @@ export function SearchBox({ className }: { className?: string }) {
             }
           }}
           placeholder="종목 검색 (이름 / 코드 / 티커)"
-          className="h-9 w-64 bg-transparent text-sm text-fg placeholder:text-muted focus:outline-none"
+          className="h-9 w-full bg-transparent text-base text-fg placeholder:text-muted focus:outline-none md:w-64 md:text-sm"
         />
       </div>
       {open ? (

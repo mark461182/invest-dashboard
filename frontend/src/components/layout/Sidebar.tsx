@@ -18,7 +18,7 @@ export function Sidebar() {
   const connected = useQuotes((s) => s.connected);
 
   return (
-    <aside className="flex h-screen w-52 shrink-0 flex-col border-r border-border bg-bg px-3 py-4">
+    <aside className="hidden h-screen w-52 shrink-0 flex-col border-r border-border bg-bg px-3 py-4 md:flex">
       <Link href="/" className="mb-6 px-2 text-base font-bold tracking-tight">
         invest<span className="text-accent">.</span>dashboard
       </Link>

@@ -93,7 +93,8 @@ export function ChatDock() {
         onClick={() => setOpen((v) => !v)}
         title="AI 멘토"
         className={cn(
-          "fixed bottom-5 right-5 z-50 flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-colors",
+          // 모바일은 하단 탭바 위로 띄운다(bottom-20). 데스크탑은 탭바가 없어 bottom-5.
+          "fixed bottom-20 right-4 z-50 flex h-12 w-12 items-center justify-center rounded-full shadow-lg transition-colors md:bottom-5 md:right-5",
           open ? "bg-card-hover text-fg" : "bg-accent text-white hover:opacity-90",
         )}
       >
@@ -101,7 +102,7 @@ export function ChatDock() {
       </button>
 
       {open ? (
-        <div className="fixed bottom-20 right-5 z-50 flex h-[560px] w-[400px] max-w-[calc(100vw-2.5rem)] flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl">
+        <div className="fixed inset-x-2 bottom-4 top-16 z-50 flex flex-col overflow-hidden rounded-xl border border-border bg-card shadow-2xl md:inset-x-auto md:top-auto md:bottom-20 md:right-5 md:h-[560px] md:w-[400px]">
           {/* 헤더 */}
           <div className="flex items-center justify-between border-b border-border px-4 py-3">
             <div className="flex items-center gap-2">
@@ -109,7 +110,13 @@ export function ChatDock() {
               <span className="text-sm font-semibold">AI 멘토</span>
               {code ? <Badge variant="outline">{code} 보는 중</Badge> : null}
             </div>
-            <span className="text-[10px] text-muted">{status?.model ?? ""}</span>
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] text-muted">{status?.model ?? ""}</span>
+              {/* 모바일 풀스크린에선 FAB이 가려지므로 헤더에 닫기 버튼 */}
+              <button type="button" onClick={() => setOpen(false)} className="text-muted hover:text-fg md:hidden">
+                <X size={18} />
+              </button>
+            </div>
           </div>
 
           {/* 메시지 영역 */}
@@ -157,7 +164,7 @@ export function ChatDock() {
                 rows={2}
                 placeholder={code ? `${code}에 대해 물어보기…` : "금융 개념, 지표, 시장 상황 질문…"}
                 disabled={status != null && !status.available}
-                className="max-h-28 flex-1 resize-none rounded-lg border border-border bg-bg px-3 py-2 text-[13px] text-fg placeholder:text-muted focus:outline-none focus:ring-1 focus:ring-accent"
+                className="max-h-28 flex-1 resize-none rounded-lg border border-border bg-bg px-3 py-2 text-base text-fg placeholder:text-muted focus:outline-none focus:ring-1 focus:ring-accent md:text-[13px]"
               />
               <button
                 type="button"
